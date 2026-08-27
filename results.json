@@ -1,0 +1,81 @@
+{
+  "_comment": "Every number here was measured on the same group-safe validation split (6,863 listings, 2,203 products, seed 0, val_fraction 0.2). Reproduce with the command listed against each entry. Do not edit by hand without re-running.",
+  "split": {
+    "train_listings": 27387, "train_products": 8811,
+    "val_listings": 6863, "val_products": 2203,
+    "command": "python split.py"
+  },
+  "baselines": {
+    "predict_nothing":   {"f1": 0.4600, "note": "self-only floor; a listing always matches itself", "command": "python metrics.py"},
+    "predict_everything":{"f1": 0.0017, "note": "perfect recall, useless precision", "command": "python metrics.py"},
+    "tfidf_word_1_2gram":{"f1": 0.7593, "threshold": 0.25, "command": "python baseline_tfidf.py"},
+    "tfidf_char_3_5gram":{"f1": 0.7702, "threshold": 0.45, "command": "python baseline_tfidf.py"},
+    "tfidf_union":       {"f1": 0.7771, "threshold": "0.30 / 0.50", "precision": 0.859, "recall": 0.791,
+                          "note": "thresholds searched jointly; using each part's own best costs 0.013",
+                          "command": "python baseline_tfidf.py"}
+  },
+  "transfer_learning_evidence": {
+    "random_weights_cnn":      {"f1": 0.4600, "true_pair_sim": 0.956, "other_pair_sim": 0.945,
+                                "note": "identical to the floor - carries zero information"},
+    "imagenet_mobilenet_v2_frozen": {"f1": 0.6915, "true_pair_sim": 0.671, "other_pair_sim": 0.262,
+                                "note": "no training at all; beats 2h of from-scratch training"}
+  },
+  "image_model_runs": {
+    "run1_scratch_no_batchnorm": {
+      "f1": 0.0017, "train_accuracy": 0.995, "epochs": 12, "img_size": 128,
+      "note": "collapsed: all val pairs >0.95 similar, every threshold identical. Loss stalled at 6.38 vs 9.08 random. Epoch-1 loss 13.48 was worse than random - margin applied before any signal existed."
+    },
+    "run2_batchnorm_and_warmup": {
+      "f1": 0.6348, "train_accuracy": 0.216, "epochs": 9, "img_size": 128,
+      "note": "BatchNorm1d + bias=False + margin warmup. Mean pairwise similarity 0.999 -> 0.046."
+    },
+    "run3_added_hold_phase": {
+      "f1": 0.6435, "threshold": 0.55, "precision": 0.971, "recall": 0.540,
+      "train_accuracy": 0.565, "epochs": 20, "img_size": 128,
+      "per_epoch_f1": {"10": 0.6355, "12": 0.6399, "14": 0.6397, "16": 0.6427, "18": 0.6435, "20": 0.6435},
+      "note": "10 epochs holding the margin is where learning happened (train error 7.34 -> 3.07). But val F1 moved +0.008 over those same epochs: overfitting. From-scratch ceiling.",
+      "command": "python evaluate.py --ckpt C:/ml/shopee-runs/v3_ep20.pt"
+    }
+  },
+  "final_model_efficientnet_b0": {
+    "backbone": "efficientnet_b0", "pretrained": "ImageNet", "img_size": 224,
+    "emb_dim": 512, "pooling": "GeM", "head": "ArcFace s=30 m=0.5",
+    "warmup_epochs": 2, "ramp_epochs": 5, "epochs": 15,
+    "lr_backbone": 0.0001, "lr_head": 0.001,
+    "best_epoch": 13, "f1": 0.7870, "threshold": 0.40,
+    "precision": 0.913, "recall": 0.765, "avg_predicted": 4.6, "alikeness": 0.005,
+    "per_epoch_f1": {"1": 0.7409, "2": 0.7481, "3": 0.7606, "4": 0.7665, "5": 0.7764,
+                     "6": 0.7786, "7": 0.7811, "8": 0.7835, "9": 0.7842, "10": 0.7835,
+                     "11": 0.7867, "12": 0.7849, "13": 0.7870, "14": 0.7857, "15": 0.7861},
+    "note": "Passes the TF-IDF baseline (0.7771) from epoch 6. Converged by epoch 11 - ep11/13/15 are 0.7867/0.7870/0.7861, within noise of each other, so ep13 is not a cherry-pick. +0.1435 over the from-scratch ceiling of 0.6435.",
+    "command": "python train.py --backbone efficientnet_b0 --img-size 224 --epochs 15 --name effb0_224"
+  },
+  "catalogue_scaling": {
+    "_comment": "Does 0.7870 survive a bigger search space? Scoring stays on the same 6,863 validation listings; only the pool they may retrieve from grows, padded with training listings whose products appear nowhere in validation (so every match to one is a false positive by construction).",
+    "6863":  {"distractors": 0,     "f1": 0.7870, "threshold": 0.40, "precision": 0.913, "recall": 0.765},
+    "9863":  {"distractors": 3000,  "f1": 0.7705, "threshold": 0.45, "precision": 0.928, "recall": 0.732},
+    "13863": {"distractors": 7000,  "f1": 0.7562, "threshold": 0.45, "precision": 0.902, "recall": 0.732},
+    "19863": {"distractors": 13000, "f1": 0.7371, "threshold": 0.50, "precision": 0.910, "recall": 0.702},
+    "26863": {"distractors": 20000, "f1": 0.7255, "threshold": 0.50, "precision": 0.890, "recall": 0.702},
+    "34250": {"distractors": 27387, "f1": 0.7146, "threshold": 0.50, "precision": 0.872, "recall": 0.702},
+    "note": "A 5x larger catalogue costs 0.0723 F1 (9.2% relative) and only 4 points of precision (0.913 -> 0.872). Graceful degradation, not collapse - evidence the embeddings genuinely separate products rather than exploiting a small search space. The best cut-off correctly rises 0.40 -> 0.50 as the catalogue grows.",
+    "command": "python scale_test.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt"
+  },
+  "error_analysis": {
+    "from_scratch_v3_ep20": {
+      "threshold": 0.55, "false_positives": 418, "missed_matches": 12656,
+      "ratio": "30 misses per false alarm",
+      "failure_types": ["real photo vs marketing poster", "ground truth groups different-looking variants", "identical image file, different label"]
+    },
+    "efficientnet_b0_ep13": {
+      "threshold": 0.40, "false_positives": 1853, "missed_matches": 6777,
+      "ratio": "3.7 misses per false alarm",
+      "note": "Halved the misses (12656 -> 6777) at the cost of 4.4x more false alarms - a trade worth making, F1 0.6435 -> 0.7870.",
+      "failure_types": ["catalogue/spec-sheet image vs styled lifestyle photo", "bulk/wholesale shot vs single-item shot", "colour-variant grid vs one colour"],
+      "key_finding": "Its remaining misses almost all have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), so text solves exactly what the image model still gets wrong."
+    },
+    "identical_image_different_label": {"val_listings": 3, "dataset_listings": 130,
+      "note": "0.04% of val, 0.4% of dataset. Rare, but tops the false-positive list for BOTH models because identical files score exactly 1.000 - the most confident mistakes are the unfixable ones."},
+    "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.40"
+  }
+}

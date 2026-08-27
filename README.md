@@ -1,0 +1,358 @@
+# Shopee Product Matching
+
+Finding listings that are **the same product** sold by different sellers, using the product
+photo and the product title together.
+
+Dataset: [Shopee — Price Match Guarantee](https://www.kaggle.com/c/shopee-product-matching)
+(34,250 listings, 11,014 products, 32,412 images).
+
+---
+
+## The problem
+
+E-commerce sellers post the same item under different names and different photos. Given one
+listing, find every other listing that is the same product.
+
+**This is not classification.** The test set contains products that appear nowhere in
+training — there is no class to predict. So the model does not learn *"which product is this"*.
+It learns to turn a listing into a vector such that same-product listings land close together,
+and matching becomes a distance comparison. Products it has never seen still get sensible
+vectors.
+
+**The metric** is the mean per-listing F1. For every listing you output a *set* of listings you
+claim are the same product, and that set is scored against the truth. A listing always matches
+itself and is always included, so the score has a **free floor of 0.4600** — every result below
+is quoted against it, because a number like 0.52 sounds fine and is nearly worthless.
+
+---
+
+## The one decision that made every number honest
+
+The competition's test set contains **unseen products**. So the validation set must too.
+
+If you split rows at random, listings of the same product land on both sides. You then "find
+matches" for products you trained on, score beautifully, and learn nothing — and the real test
+set destroys you without explaining why.
+
+So [`split.py`](split.py) splits by **`label_group`** (product id), never by row, and stratifies
+by group size so both halves see the same mix of small and large products:
+
+```
+train    27387 listings    8811 products   group sizes: 2:5583  3-4:2113  5-9:890  10+:225
+val       6863 listings    2203 products   group sizes: 2:1396  3-4:528  5-9:223  10+:56
+products in BOTH : 0   (clean)
+```
+
+![dataset shape](figures/01_data_shape.png)
+
+Two thirds of products have only **two** listings. That fact drives everything below — it is
+why the floor is as high as 0.46, and why a from-scratch model cannot get far.
+
+---
+
+## Results
+
+![the journey](figures/02_journey.png)
+
+| method | F1 | notes |
+|---|---|---|
+| Predict nothing (floor) | **0.4600** | free — a listing always matches itself |
+| Predict everything | 0.0017 | perfect recall, useless precision |
+| Random-weight CNN | **0.4600** | identical to the floor: **zero** information |
+| Run 1 — from scratch, no BatchNorm | **0.0017** | collapsed (see below) |
+| Run 2 — + BatchNorm, margin warm-up | 0.6348 | |
+| Run 3 — + margin hold phase | **0.6435** | from-scratch ceiling |
+| ImageNet MobileNetV2, **no training at all** | **0.6915** | |
+| TF-IDF on titles | 0.7771 | the baseline to beat |
+| **EfficientNet-B0 fine-tuned** | **0.7870** | **final model** — precision 0.913, recall 0.765 |
+
+All measured on the same split, seed 0. Every number is stored in
+[`results.json`](results.json) with the command that reproduces it.
+
+![precision and recall](figures/03_precision_recall.png)
+
+### The final model
+
+EfficientNet-B0 pretrained on ImageNet, GeM pooling, 512-d embedding, ArcFace
+(`s=30, m=0.5`, margin off for 2 epochs then ramped over 5), 224px, 15 epochs, backbone at
+`1e-4` and new layers at `1e-3`.
+
+| epoch | 1 | 4 | 6 | 9 | 11 | **13** | 15 |
+|---|---|---|---|---|---|---|---|
+| F1 | 0.7409 | 0.7665 | 0.7786 | 0.7842 | 0.7867 | **0.7870** | 0.7861 |
+
+It passes the text baseline at **epoch 6** and converges by epoch 11 — epochs 11, 13 and 15 sit
+at 0.7867 / 0.7870 / 0.7861, within noise of one another, so picking epoch 13 is not
+cherry-picking.
+
+**Four epochs of the pretrained model (0.7665) already beat twenty epochs of the from-scratch
+one (0.6435).**
+
+### Does that number survive a bigger catalogue?
+
+A score is only meaningful for the search space it was measured on. 0.7870 comes from searching
+6,863 listings; the real test set is far larger, and every extra listing is another chance to
+clear the threshold by accident.
+
+The training half contains 27,387 listings whose products appear **nowhere** in validation, so
+any match to one of them is a false positive by construction — perfect distractors. Scoring stays
+on the same 6,863 validation listings; only the pool they may retrieve from grows
+([`scale_test.py`](scale_test.py)):
+
+| catalogue | distractors | F1 | cut-off | precision | recall |
+|---|---|---|---|---|---|
+| 6,863 | 0 | **0.7870** | 0.40 | 0.913 | 0.765 |
+| 13,863 | 7,000 | 0.7562 | 0.45 | 0.902 | 0.732 |
+| 26,863 | 20,000 | 0.7255 | 0.50 | 0.890 | 0.702 |
+| **34,250** | **27,387** | **0.7146** | 0.50 | 0.872 | 0.702 |
+
+A **five times larger** catalogue costs 0.0723 F1 — 9.2% relative — and only four points of
+precision. That is graceful degradation, not collapse, and it is evidence the embeddings
+genuinely separate products rather than exploiting a small search space. The best cut-off also
+rises correctly from 0.40 to 0.50: more listings means more near-misses above any fixed line, so
+the right response is to tighten.
+
+**Caveat, stated plainly:** the threshold is chosen by looking at validation scores, so the true
+unseen number sits a little below the one reported. This is standard practice, but it is not
+free.
+
+### The baseline came first, on purpose
+
+[`baseline_tfidf.py`](baseline_tfidf.py) matches titles by counting words — no GPU, no
+training, one minute. It scores **0.7771**. Without it, "our model got 0.65" would sound like
+success.
+
+Two findings worth keeping:
+
+- Word n-grams (0.7593) and character n-grams (0.7702) **fail differently** — word matching dies
+  on spelling variants (`silicon`/`silikon`), character matching dies on short titles. Their
+  union beats both.
+- **Tuning them separately makes the combination worse.** Individually the best cut-offs are
+  0.25 and 0.45; inside the union the best pair is 0.30 / 0.50. Using the individual optima
+  costs 0.013 F1, because a union only ever *adds* matches and therefore needs tighter parts.
+
+### Run 1 failed loudly, and it was the most useful result
+
+The first from-scratch model reached **99.5% training accuracy** and scored **0.0017** —
+identical to predicting that everything matches everything.
+
+Every photo came out as almost the same vector. All 6,863 validation pairs scored above 0.95
+similar, so every threshold returned the same score. The training loss stalled at 6.38 where
+random guessing is `ln(8811) = 9.08`, meaning the model put only ~0.17% probability on the right
+answer while still ranking it first — enough to win `argmax`, nowhere near enough to threshold.
+
+Two causes, both fixed in run 2:
+
+1. **No `BatchNorm1d`, and a bias on the final layer.** A constant offset dominated the output,
+   so every vector drifted toward the same direction. Adding BatchNorm and `bias=False` took mean
+   pairwise similarity from **0.999 to 0.046**.
+2. **The ArcFace margin was on from epoch 0.** Epoch-1 loss was **13.48 — worse than random**:
+   the margin was punishing a model that had no signal yet. Run 2 holds the margin at 0 for the
+   first epochs, then ramps it.
+
+**The lesson: training accuracy measured the head that gets thrown away, not the embedding.**
+
+### Run 3 found the ceiling
+
+Run 3 added a hold phase — the margin reaches its target, then stays there. That phase is where
+learning happened: training error 7.34 → 3.07, accuracy 24.7% → 56.5%.
+
+But scoring every second checkpoint:
+
+| epoch | 10 | 12 | 14 | 16 | 18 | 20 |
+|---|---|---|---|---|---|---|
+| F1 | 0.6355 | 0.6399 | 0.6397 | 0.6427 | 0.6435 | 0.6435 |
+
+Ten more epochs halved the training error and moved the real score by **+0.008**. That is
+overfitting, caused by having roughly **3 photos per product**. More epochs cannot fix it.
+
+### Transfer learning, measured rather than assumed
+
+Same architecture, same code, same data, **no training in either case** — only the weights
+differ:
+
+| weights | similarity, true pairs | similarity, other pairs | gap | F1 |
+|---|---|---|---|---|
+| random | 0.956 | 0.945 | +0.011 | **0.4600** (= the floor) |
+| ImageNet | 0.671 | 0.262 | **+0.409** | **0.6915** |
+
+A random network scores *exactly* the do-nothing floor: it carries no information at all. The
+same network with borrowed weights, still untrained, beats a from-scratch model that trained for
+two hours. Not because the architecture is wrong — because ImageNet had 1.2 million photos and
+this dataset gives three per product.
+
+---
+
+## Error analysis
+
+Regenerate any of this with [`error_analysis.py`](error_analysis.py), which saves every example
+below as a labelled image pair.
+
+### What changed between the two models
+
+|  | from-scratch (0.6435) | EfficientNet-B0 (0.7870) |
+|---|---|---|
+| best cut-off | 0.55 | 0.40 |
+| precision | 0.971 | 0.913 |
+| recall | 0.540 | **0.765** |
+| false alarms | 418 | 1,853 |
+| **missed matches** | **12,656** | **6,777** |
+| ratio | 30 misses : 1 false alarm | 3.7 : 1 |
+
+The from-scratch model almost never lied — it just stayed quiet, finding barely half the
+matches. The pretrained model **halved the misses** and paid for it with 4.4× more false alarms.
+That trade is worth making: F1 went from 0.6435 to 0.7870.
+
+### What the from-scratch model got wrong
+
+**Real photo vs marketing poster.** `figures/v3_ep20_fn_3.png`, similarity −0.232: the same
+flexible sink tap, once as a seller's photo on a wooden table, once as the manufacturer's
+advertising banner with a huge logo, "SUPER SALE" and crossed-out prices. It was comparing a
+photo to a poster.
+
+**Ground truth groups things that genuinely look different.** `figures/v3_ep20_fn_2.png`:
+`"Pediasure complete vanilla 400gr"` and `"Pediasure Coklat 400gr"` share a product id, but one
+is a blue tin stacked on a shop shelf and the other a purple tin in a studio shot. The model is
+arguably visually right and the label disagrees.
+
+### What the final model still gets wrong
+
+The poster-vs-photo cases are largely fixed. What remains is different:
+
+**Catalogue image vs styled photo.** `figures/effb0_224_ep13_fn_1.png`, similarity −0.181: cloth
+masks, one as a colour chart with 19 labelled swatches, the other as a lifestyle shot of packets
+fanned out beside a plant.
+
+**Bulk shot vs single-item shot.** `figures/effb0_224_ep13_fn_2.png`, similarity −0.170: a
+wholesale t-shirt order, one photo showing hundreds of bundled shirts stacked on a floor, the
+other a branded "KAOSKU" banner with shirts on hangers.
+
+**The key observation:** in both cases the titles are nearly identical —
+`"Nota live 100K"` vs `"NOTA LIVE 100k"`, `"MASKER KAIN 3 LAPIS…"` vs
+`"Masker Kain Masker Tali Masker Hijab"`. **The image model's remaining misses are exactly the
+cases text solves trivially**, which is the argument for combining them, taken from the model's
+own errors rather than from theory.
+
+### The mistakes neither model can fix
+
+`figures/effb0_224_ep13_fp_1.png`, similarity 1.000: both listings use the **byte-identical
+image file** but carry different product labels. Measured rarity: 3 listings in validation
+(0.04%), 130 dataset-wide (0.4%). Rare — but it tops the false-positive list for *both* models,
+because identical files score exactly 1.000. The most confident mistakes are the unfixable ones.
+
+---
+
+## Architecture
+
+```
+photo ──► backbone ──► GeM pool ──► Linear ──► BatchNorm ──► L2 normalise ──► embedding
+          (pretrained)                                                            │
+                                                       ArcFace head (training only)
+```
+
+The head is discarded after training; the embedding is the product.
+
+- **L2 normalise** puts every vector on the unit sphere, so a dot product *is* cosine
+  similarity — the model is optimised in exactly the space it is scored in.
+- **GeM pooling** sits between average and max pooling and learns where to look. Matching
+  evidence is usually in small regions — a logo, a model number — not spread evenly.
+- **ArcFace** grades the model as if the correct answer were `m` radians further away than it is.
+  Plain softmax only needs a separating boundary and tolerates same-product vectors being spread
+  wide; ArcFace forces them tightly together, which is what a cosine threshold needs.
+- **Two learning rates** — `1e-4` for the pretrained trunk, `1e-3` for the new layers. The trunk
+  took weeks on 1.2M images; training it at the head's rate destroys that in the first batches.
+
+Backbones available in [`model.py`](model.py): `efficientnet_b0`, `resnet18/34/50`,
+`mobilenet_v3_large`, `convnext_tiny`, plus `ScratchCNN` (the from-scratch model from runs 1–3,
+kept so those results stay reproducible).
+
+Measured on an AMD RX 6600 XT via DirectML, 224px, batch 32 (compute only):
+
+| backbone | params | s / batch | ImageNet top-1 |
+|---|---|---|---|
+| resnet18 | 11.7M | 0.18 | 69.8% |
+| mobilenet_v3_large | 5.5M | 0.28 | 74.0% |
+| **efficientnet_b0** | **5.3M** | **0.51** | **77.7%** |
+| resnet34 | 21.8M | 0.49 | 73.3% |
+| resnet50 | 25.6M | 0.71 | 76.1% |
+| convnext_tiny | 28.6M | 1.49 | 82.5% |
+
+EfficientNet-B0 was chosen for the best features per parameter. Parameter count matters here
+because **overfitting is the binding constraint**, not capacity — run 3 proved that.
+
+---
+
+## Running it
+
+Requires Python 3.10 and the packages in [`requirements.txt`](requirements.txt). The GPU path
+uses DirectML for AMD cards; on NVIDIA, install the CUDA build of torch instead and drop
+`torch-directml` — everything else is unchanged.
+
+```bash
+pip install -r requirements.txt
+```
+
+Download the dataset from the
+[competition page](https://www.kaggle.com/c/shopee-product-matching/data) and unzip it, then set
+`DATA_DIR` at the top of [`split.py`](split.py) to point at it.
+
+**Check the split is clean:**
+```bash
+python split.py
+```
+
+**Check the scorer is correct** (hand-computed self-tests):
+```bash
+python metrics.py
+```
+
+**Run the text baseline** (~1 minute, no GPU):
+```bash
+python baseline_tfidf.py
+```
+
+**Train:**
+```bash
+python train.py --backbone efficientnet_b0 --img-size 224 --epochs 15
+```
+
+**Score every saved epoch:**
+```bash
+python evaluate.py --all
+```
+
+**See what it got wrong:**
+```bash
+python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep15.pt
+```
+
+**Predict on one new item:**
+```bash
+python predict.py --image path/to/photo.jpg --title "Lion Star Hugo 103 Toples Round Jar"
+```
+
+The first `predict.py` run embeds the catalogue once and caches it; later runs answer in about a
+second.
+
+---
+
+## Repository
+
+| file | what it does |
+|---|---|
+| [`split.py`](split.py) | loads the CSV and splits by product — the file that keeps the scores honest |
+| [`dataset.py`](dataset.py) | photo loading and preprocessing, shared by training and scoring so they cannot drift |
+| [`metrics.py`](metrics.py) | the competition score, with hand-computed self-tests |
+| [`model.py`](model.py) | encoder, GeM pooling, ArcFace, margin schedule, checkpoint loading |
+| [`train.py`](train.py) | fine-tuning |
+| [`evaluate.py`](evaluate.py) | threshold sweep with precision and recall — the only meaningful number |
+| [`error_analysis.py`](error_analysis.py) | finds and saves the actual mistakes |
+| [`scale_test.py`](scale_test.py) | checks whether the score survives a larger search space |
+| [`baseline_tfidf.py`](baseline_tfidf.py) | the text baseline, 0.7771 |
+| [`predict.py`](predict.py) | inference on a single new photo or title |
+| [`make_figures.py`](make_figures.py) | the graphs above |
+| [`results.json`](results.json) | every measured number, with the command that reproduces it |
+| [`experiments.ipynb`](experiments.ipynb) | the experiment notebook — runs 1–3 as they happened |
+
+The dataset and model checkpoints are excluded by [`.gitignore`](.gitignore); checkpoints are
+written outside the repository directory.

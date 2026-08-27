@@ -1,0 +1,9 @@
+# Normalise line endings so the repo is identical on Windows, macOS and Linux.
+* text=auto eol=lf
+
+*.png binary
+*.pt  binary
+*.jpg binary
+
+# Notebooks are JSON; keep git from trying to be clever about them.
+*.ipynb -text diff=jupyter

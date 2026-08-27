@@ -1,0 +1,30 @@
+# ---- the dataset. NEVER commit this (34k images, ~1GB)
+train.csv
+test.csv
+sample_submission.csv
+train_images/
+test_images/
+*.zip
+
+# ---- model checkpoints (hundreds of MB)
+runs/
+*.pt
+*.pth
+*.ckpt
+
+# ---- python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- notebooks
+.ipynb_checkpoints/
+
+# ---- editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

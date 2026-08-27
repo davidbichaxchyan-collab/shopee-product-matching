@@ -1,0 +1,15 @@
+# Python 3.10 (conda env: pytorch_env)
+#
+# NOTE ON THE GPU: this project trains on an AMD Radeon RX 6600 XT through
+# DirectML, which needs the CPU build of torch plus the torch-directml plugin.
+# On an NVIDIA machine, install the normal CUDA build of torch instead and drop
+# torch-directml -- everything else is unchanged and model.py falls back cleanly.
+
+torch==2.3.1
+torchvision==0.18.1
+torch-directml==0.2.4.dev240815
+
+numpy==1.26.4
+pandas==2.3.3
+scikit-learn==1.7.2
+Pillow==12.3.0
