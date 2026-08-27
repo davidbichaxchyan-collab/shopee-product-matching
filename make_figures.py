@@ -88,6 +88,7 @@ def fig_journey(res):
         ("ImageNet weights, NO training",    t["imagenet_mobilenet_v2_frozen"]["f1"], "#55A868"),
         ("TF-IDF on titles",                 b["tfidf_union"]["f1"],        "#4C72B0"),
         ("EfficientNet-B0 fine-tuned",       f["f1"],                       "#55A868"),
+        ("MULTIMODAL: image + text",         res["multimodal_fusion"]["best"]["f1"], "#8172B3"),
     ]
     labels = [x[0] for x in rows]
     vals = [x[1] for x in rows]
@@ -104,7 +105,7 @@ def fig_journey(res):
                 xy=(b["predict_nothing"]["f1"], -0.85), xytext=(0.30, -0.85),
                 fontsize=8, color="#666", va="center", ha="right",
                 arrowprops=dict(arrowstyle="->", color="#888", lw=0.9))
-    ax.set_xlim(0, 0.92)
+    ax.set_xlim(0, 1.0)
     ax.set_ylim(-1.5, len(rows) - 0.4)
     ax.set_xlabel("mean F1 on held-out products")
     ax.set_title("Every result against the same floor", fontsize=11, weight="bold")

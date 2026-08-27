@@ -64,7 +64,8 @@ why the floor is as high as 0.46, and why a from-scratch model cannot get far.
 | Run 3 — + margin hold phase | **0.6435** | from-scratch ceiling |
 | ImageNet MobileNetV2, **no training at all** | **0.6915** | |
 | TF-IDF on titles | 0.7771 | the baseline to beat |
-| **EfficientNet-B0 fine-tuned** | **0.7870** | **final model** — precision 0.913, recall 0.765 |
+| EfficientNet-B0 fine-tuned | 0.7870 | image only — precision 0.913, recall 0.765 |
+| **Multimodal: image + title** | **0.8588** | **final system** — precision 0.896, recall 0.882 |
 
 All measured on the same split, seed 0. Every number is stored in
 [`results.json`](results.json) with the command that reproduces it.
@@ -115,6 +116,49 @@ the right response is to tighten.
 **Caveat, stated plainly:** the threshold is chosen by looking at validation scores, so the true
 unseen number sits a little below the one reported. This is standard practice, but it is not
 free.
+
+### Combining the two — the final system
+
+The image model and the title signal fail on **different** listings, which is the only reason
+combining them helps. Its remaining misses are things like `"Nota live 100K"` vs
+`"NOTA LIVE 100k"` — a floor stacked with bundled shirts photographed against a branded banner —
+where the titles are nearly identical and TF-IDF gets them for free.
+
+Three rules, every threshold searched jointly over 80 combinations
+([`fusion.py`](fusion.py)):
+
+| rule | F1 | cut-offs (img / word / char) | precision | recall |
+|---|---|---|---|---|
+| **union of all three** | **0.8588** | 0.45 / 0.40 / 0.55 | 0.896 | 0.882 |
+| image OR (word AND char) | 0.8587 | 0.45 / 0.30 / 0.45 | 0.901 | 0.877 |
+| image AND text | 0.7674 | 0.35 / 0.25 / 0.40 | 0.957 | 0.703 |
+
+Recall rises from 0.765 (image) and 0.791 (text) to **0.882**. The intersection rule scores
+*worse than either signal alone* — high precision, collapsed recall — which confirms the signals
+are complementary rather than redundant, so the rule has to be OR.
+
+**Tuning the parts separately would have thrown most of it away:**
+
+```
+each signal's own best cut-off   0.40 / 0.25 / 0.45  ->  0.8070
+searched jointly                 0.45 / 0.40 / 0.55  ->  0.8588
+                                                         ------
+cost of tuning in isolation                              0.0517
+```
+
+Every cut-off is **tighter** inside the union, because a union only ever *adds* matches. The same
+trap appeared on the word-vs-char baseline where it cost 0.013; with three signals it costs
+0.0517 — more than half of the entire fusion gain.
+
+### What each decision was actually worth
+
+| | |
+|---|---|
+| fine-tuning the image model (vs frozen ImageNet) | **+0.0955** |
+| fusing image with text | **+0.0718** |
+| tuning the fusion jointly rather than separately | **+0.0517** |
+| lowercasing titles before the text model | **+0.0422** |
+| eleven extra image training epochs | +0.0087 |
 
 ### The baseline came first, on purpose
 
@@ -347,6 +391,8 @@ second.
 | [`train.py`](train.py) | fine-tuning |
 | [`evaluate.py`](evaluate.py) | threshold sweep with precision and recall — the only meaningful number |
 | [`error_analysis.py`](error_analysis.py) | finds and saves the actual mistakes |
+| [`text_model.py`](text_model.py) | pretrained sentence models on the titles, frozen |
+| [`fusion.py`](fusion.py) | **combines image and text — the final system** |
 | [`scale_test.py`](scale_test.py) | checks whether the score survives a larger search space |
 | [`baseline_tfidf.py`](baseline_tfidf.py) | the text baseline, 0.7771 |
 | [`predict.py`](predict.py) | inference on a single new photo or title |

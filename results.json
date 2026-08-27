@@ -50,6 +50,67 @@
     "note": "Passes the TF-IDF baseline (0.7771) from epoch 6. Converged by epoch 11 - ep11/13/15 are 0.7867/0.7870/0.7861, within noise of each other, so ep13 is not a cherry-pick. +0.1435 over the from-scratch ceiling of 0.6435.",
     "command": "python train.py --backbone efficientnet_b0 --img-size 224 --epochs 15 --name effb0_224"
   },
+  "text_model_frozen": {
+    "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "trained": false, "dims": 384,
+    "f1": 0.6636, "threshold": 0.80, "precision": 0.885, "recall": 0.619,
+    "f1_without_lowercasing": 0.6214,
+    "lowercasing_gain": 0.0422,
+    "note": "LOSES to TF-IDF (0.7771). The model is paraphrase-trained: it places sentences that MEAN the same thing together, which is the wrong sensitivity for product identity - two different plastic jars are semantically similar, and 'Hugo 103' vs 'Hugo 104' are near-identical in meaning. TF-IDF wins because product titles are keyword soup where a rare token like PP-33 is a near-perfect identifier. Semantic similarity is not product identity.",
+    "lowercase_note": "25.6% of titles are mostly UPPERCASE and the multilingual tokenizer is case-sensitive: 'MASKER KAIN' -> 'MAS KER K AIN' (15 pieces) vs 'masker kain' -> 'masker kain' (9 pieces), 12.2% fewer pieces over 4,000 titles. Lowercasing is worth +0.0422 F1 - about 5x what 11 extra image-model epochs bought (+0.0087).",
+    "command": "python text_model.py  |  python text_model.py --ablate"
+  },
+  "frozen_text_model_comparison": {
+    "_comment": "Six pretrained text models, no training, lowercased titles, same validation split. Sorted by training objective, not size.",
+    "paraphrase_trained": {
+      "minilm_118M":    {"f1": 0.6636, "threshold": 0.80, "precision": 0.885, "recall": 0.619},
+      "distiluse_135M": {"f1": 0.6812, "threshold": 0.70, "precision": 0.856, "recall": 0.659},
+      "mpnet_278M":     {"f1": 0.6917, "threshold": 0.80, "precision": 0.840, "recall": 0.687}
+    },
+    "translation_pair_trained": {
+      "labse_471M":     {"f1": 0.7272, "threshold": 0.70, "precision": 0.852, "recall": 0.729}
+    },
+    "retrieval_trained": {
+      "e5_base_278M":   {"f1": 0.7337, "threshold": 0.93, "precision": 0.918, "recall": 0.684},
+      "e5_small_118M":  {"f1": 0.7414, "threshold": 0.93, "precision": 0.912, "recall": 0.698}
+    },
+    "key_findings": [
+      "TRAINING OBJECTIVE predicts the score, model size does not. Paraphrase-trained 0.66-0.69, translation-trained 0.727, retrieval-trained 0.73-0.74. The closer the objective is to 'find the specific matching item', the better.",
+      "e5-small (118M) beats LaBSE (471M) and beats e5-base, its own larger sibling.",
+      "NONE of the six beats TF-IDF (0.7771). Six models, three objectives, 118M-471M params. Product titles are identifiers ('PP-33', 'Hugo 103'), not sentences - a model trained on meaning treats them as noise, while TF-IDF treats a rare token as near-proof of identity.",
+      "e5 needs cut-off 0.93 because its embeddings occupy a narrow cosine band; the threshold sweep found this automatically.",
+      "Best neural model is only 0.036 behind TF-IDF -> fine-tuning should clear it. Start from e5-small: best frozen score, smallest, fastest."
+    ],
+    "command": "python text_model.py --compare"
+  },
+  "multimodal_fusion": {
+    "_comment": "The deliverable: photo model + title signals combined. All thresholds searched JOINTLY over 80 combinations, never tuned in isolation.",
+    "image_alone": 0.7870,
+    "text_alone":  0.7771,
+    "rules": {
+      "union_of_all_three":      {"f1": 0.8588, "thresholds": "img 0.45 / word 0.40 / char 0.55", "precision": 0.896, "recall": 0.882, "avg_predicted": 5.6},
+      "image_OR_(word_AND_char)":{"f1": 0.8587, "thresholds": "img 0.45 / word 0.30 / char 0.45", "precision": 0.901, "recall": 0.877, "avg_predicted": 5.5},
+      "image_AND_text":          {"f1": 0.7674, "thresholds": "img 0.35 / word 0.25 / char 0.40", "precision": 0.957, "recall": 0.703, "avg_predicted": 3.9,
+                                  "note": "WORSE than either signal alone - precision 0.957 but recall collapses. Confirms the signals are complementary, so the rule must be OR, not AND."}
+    },
+    "best": {"rule": "union of all three", "f1": 0.8588, "gain_over_best_single": 0.0718},
+    "joint_vs_separate_tuning": {
+      "each_signal_own_best": {"thresholds": "0.40 / 0.25 / 0.45", "f1": 0.8070},
+      "searched_jointly":     {"thresholds": "0.45 / 0.40 / 0.55", "f1": 0.8588},
+      "cost_of_tuning_separately": 0.0517,
+      "note": "Every cut-off is TIGHTER inside the union, because a union only ever ADDS matches. The same trap appeared on the word/char baseline where it cost 0.013; with three signals it costs 0.0517 - more than half the entire fusion gain."
+    },
+    "why_it_works": "Recall rises from 0.765 (image) and 0.791 (text) to 0.882. The photo model's remaining misses have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), which TF-IDF catches for free; TF-IDF's misses are sellers using completely different words, who often share a photo.",
+    "command": "python fusion.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt"
+  },
+  "contribution_sizes": {
+    "_comment": "What each decision was actually worth, measured on the same split.",
+    "fine_tuning_image_vs_frozen_imagenet": 0.0955,
+    "fusing_image_with_text": 0.0718,
+    "tuning_the_fusion_jointly_vs_separately": 0.0517,
+    "lowercasing_titles_before_the_text_model": 0.0422,
+    "eleven_extra_image_training_epochs": 0.0087
+  },
   "catalogue_scaling": {
     "_comment": "Does 0.7870 survive a bigger search space? Scoring stays on the same 6,863 validation listings; only the pool they may retrieve from grows, padded with training listings whose products appear nowhere in validation (so every match to one is a false positive by construction).",
     "6863":  {"distractors": 0,     "f1": 0.7870, "threshold": 0.40, "precision": 0.913, "recall": 0.765},
