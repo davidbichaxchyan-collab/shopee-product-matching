@@ -63,9 +63,11 @@ why the floor is as high as 0.46, and why a from-scratch model cannot get far.
 | Run 2 — + BatchNorm, margin warm-up | 0.6348 | |
 | Run 3 — + margin hold phase | **0.6435** | from-scratch ceiling |
 | ImageNet MobileNetV2, **no training at all** | **0.6915** | |
-| TF-IDF on titles | 0.7771 | the baseline to beat |
-| EfficientNet-B0 fine-tuned | 0.7870 | image only — precision 0.913, recall 0.765 |
-| **Multimodal: image + title** | **0.8588** | **final system** — precision 0.896, recall 0.882 |
+| TF-IDF on titles | 0.7771 | the text baseline |
+| EfficientNet-B0 fine-tuned | 0.7870 | image only |
+| e5-small fine-tuned | 0.8263 | text only — best single signal |
+| image + TF-IDF | 0.8588 | best before the text model was fine-tuned |
+| **image + fine-tuned e5** | **0.8826** | **final system** — precision 0.927, recall 0.892 |
 
 All measured on the same split, seed 0. Every number is stored in
 [`results.json`](results.json) with the command that reproduces it.
@@ -136,6 +138,38 @@ Three rules, every threshold searched jointly over 80 combinations
 Recall rises from 0.765 (image) and 0.791 (text) to **0.882**. The intersection rule scores
 *worse than either signal alone* — high precision, collapsed recall — which confirms the signals
 are complementary rather than redundant, so the rule has to be OR.
+
+### Then the text model was fine-tuned, and TF-IDF became redundant
+
+`e5-small` fine-tuned with ArcFace on the 8,811 training products
+([`colab_finetune_text.ipynb`](colab_finetune_text.ipynb), ~30 s/epoch on a Colab T4) scores
+**0.8263** on its own — better than the image model, and **+0.0802** over the same model frozen.
+
+Adding it to the fusion produces the result that matters:
+
+| combination | F1 |
+|---|---|
+| image + word + char | 0.8588 |
+| image + word + char + **e5** | 0.8735 |
+| **image + e5 only** | **0.8826** |
+
+**Dropping TF-IDF makes the system better.** Keeping it costs 0.0091 — the fine-tuned model has
+absorbed everything TF-IDF was contributing, so TF-IDF now only adds false positives without
+finding new matches.
+
+That is worth stating plainly: **TF-IDF was the right thing to build first and the right thing to
+retire.** For most of this project it was the strongest signal and every other number was quoted
+against it. Then a model trained on this specific task made it obsolete — and the final system is
+two models rather than three signals.
+
+Two details from the fine-tuning run worth keeping:
+
+- **Epoch 1 reached 99.18% training accuracy with loss 0.04** — it memorised all 8,811 products in
+  one pass, and validation F1 then got *worse* over epochs 2–4. The same lesson as image run 1,
+  at a much higher score.
+- **The margin is what earned the gain.** With `m=0` it sat at 0.79–0.81; as the margin ramped to
+  0.5 it rose to 0.8215. ArcFace's angular margin is worth about **+0.03** here. It converged at
+  epoch 9; the remaining 19 epochs moved nothing.
 
 **Tuning the parts separately would have thrown most of it away:**
 

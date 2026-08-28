@@ -88,7 +88,9 @@ def fig_journey(res):
         ("ImageNet weights, NO training",    t["imagenet_mobilenet_v2_frozen"]["f1"], "#55A868"),
         ("TF-IDF on titles",                 b["tfidf_union"]["f1"],        "#4C72B0"),
         ("EfficientNet-B0 fine-tuned",       f["f1"],                       "#55A868"),
-        ("MULTIMODAL: image + text",         res["multimodal_fusion"]["best"]["f1"], "#8172B3"),
+        ("e5-small fine-tuned (text)",       res["text_model_finetuned"]["best_f1"], "#4C72B0"),
+        ("image + TF-IDF",                   res["multimodal_fusion"]["rules"]["union_of_all_three"]["f1"], "#8172B3"),
+        ("MULTIMODAL: image + e5",           res["multimodal_fusion"]["best"]["f1"], "#8172B3"),
     ]
     labels = [x[0] for x in rows]
     vals = [x[1] for x in rows]

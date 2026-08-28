@@ -121,6 +121,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default=r"C:\ml\shopee-runs\effb0_224_ep13.pt")
     ap.add_argument("--val-fraction", type=float, default=0.2)
+    ap.add_argument("--text-emb", default="e5_val_embeddings.npy",
+                    help="fine-tuned e5 embeddings from Colab; skipped if absent")
+    ap.add_argument("--text-pids", default="e5_val_pids.txt")
     args = ap.parse_args()
 
     device = get_device()
@@ -141,17 +144,46 @@ def main():
     Xc, _ = build_vectors(titles, "char_wb", (3, 5))
     print("  done in %.0fs\n" % (time.time() - t0))
 
+    # ---- optional fourth signal: the fine-tuned e5 text embedder from Colab.
+    # Its rows must line up with this split exactly, so the posting ids are checked
+    # rather than assumed -- a silent misalignment would produce a plausible-looking
+    # score that means nothing.
+    Et = None
+    if os.path.exists(args.text_emb):
+        Et = np.load(args.text_emb).astype(np.float32)
+        Et /= (np.linalg.norm(Et, axis=1, keepdims=True) + 1e-9)
+        if Et.shape[0] != n:
+            raise SystemExit("text embeddings have %d rows, this split has %d"
+                             % (Et.shape[0], n))
+        if os.path.exists(args.text_pids):
+            saved = open(args.text_pids, encoding="utf-8").read().split()
+            mine = val["posting_id"].tolist()
+            if saved != mine:
+                raise SystemExit("text embedding row order does not match this split "
+                                 "-- re-export with the same split.py")
+            print("  text embeddings: %s, posting ids verified\n" % (Et.shape,))
+        else:
+            print("  text embeddings: %s (no pid file -- order NOT verified)\n" % (Et.shape,))
+    else:
+        print("  (no %s -- running without the neural text signal)\n" % args.text_emb)
+
     GI = [0.35, 0.40, 0.45, 0.50, 0.55]
     GW = [0.25, 0.30, 0.35, 0.40]
     GC = [0.40, 0.45, 0.50, 0.55]
+    GT = [0.40, 0.45, 0.50, 0.55, 0.60]
 
     Ni = neighbours(row_iter(lambda s, e: E[s:e] @ E.T, n), GI, n)
     Nw = neighbours(row_iter(lambda s, e: (Xw[s:e] @ Xw.T).toarray(), n), GW, n)
     Nc = neighbours(row_iter(lambda s, e: (Xc[s:e] @ Xc.T).toarray(), n), GC, n)
+    Nt = (neighbours(row_iter(lambda s, e: Et[s:e] @ Et.T, n), GT, n)
+          if Et is not None else None)
 
     # ---------------------------------------------------- each signal alone
     print("EACH SIGNAL ON ITS OWN")
-    for label, N, grid in [("image", Ni, GI), ("text word", Nw, GW), ("text char", Nc, GC)]:
+    singles = [("image", Ni, GI), ("text word", Nw, GW), ("text char", Nc, GC)]
+    if Nt is not None:
+        singles.append(("text e5", Nt, GT))
+    for label, N, grid in singles:
         best = max(((mean_f1_idx(N[t], truth), t) for t in grid))
         print("  %-12s F1 %.4f  (cut-off %.2f)" % (label, best[0], best[1]))
 
@@ -200,6 +232,43 @@ def main():
         p, r, sz = pr_idx(preds, truth)
         print("  %-26s %-9.4f %-18s %-10.3f %-8.3f %-8.1f"
               % (name, f, "%.2f / %.2f / %.2f" % th, p, r, sz))
+
+    # ---------------------------------------------------- with the e5 signal
+    # Does the fine-tuned text model ADD anything on top of TF-IDF, or is it just
+    # a better version of the same information? Two text signals that fail on the
+    # same listings are worth no more than one.
+    if Nt is not None:
+        print("\nADDING THE FINE-TUNED TEXT MODEL  (%d combinations)"
+              % (len(GI) * len(GW) * len(GC) * len(GT)))
+        best4 = (-1, None, None)
+        for ti, tw, tc, tt in itertools.product(GI, GW, GC, GT):
+            u = {i: Ni[ti][i] | Nw[tw][i] | Nc[tc][i] | Nt[tt][i] for i in range(n)}
+            f = mean_f1_idx(u, truth)
+            if f > best4[0]:
+                best4 = (f, (ti, tw, tc, tt), u)
+        p, r, sz = pr_idx(best4[2], truth)
+        print("  image + word + char + e5   F1 %.4f  (%.2f / %.2f / %.2f / %.2f)"
+              "  precision %.3f  recall %.3f  found %.1f"
+              % ((best4[0],) + best4[1] + (p, r, sz)))
+
+        best_ie = (-1, None, None)
+        for ti, tt in itertools.product(GI, GT):
+            u = {i: Ni[ti][i] | Nt[tt][i] for i in range(n)}
+            f = mean_f1_idx(u, truth)
+            if f > best_ie[0]:
+                best_ie = (f, (ti, tt), u)
+        p, r, sz = pr_idx(best_ie[2], truth)
+        print("  image + e5 only            F1 %.4f  (%.2f / %.2f)"
+              "              precision %.3f  recall %.3f  found %.1f"
+              % ((best_ie[0],) + best_ie[1] + (p, r, sz)))
+
+        results["union of all four"] = best4
+        results["image + e5 only"] = best_ie
+        gain = best4[0] - results["union of all three"][0]
+        print("\n  e5 on top of image+TF-IDF is worth %+.4f" % gain)
+        print("  %s" % ("it adds information TF-IDF does not have"
+                        if gain > 0.003 else
+                        "it mostly duplicates TF-IDF -- two text signals, same failures"))
 
     # ------------------------------------------- the trap, measured again
     # Each signal's own best cut-off, naively unioned -- the tempting shortcut.

@@ -83,6 +83,30 @@
     ],
     "command": "python text_model.py --compare"
   },
+  "text_model_finetuned": {
+    "_comment": "e5-small fine-tuned with ArcFace on Colab T4. Trained on titles only, so no images needed - a 4.7MB CSV upload. ~30 seconds per epoch.",
+    "model": "intfloat/multilingual-e5-small",
+    "trainable_params_M": 22, "total_params_M": 118,
+    "note_frozen_embeddings": "The 250k x 384 token lookup table is 96M of the 118M parameters and is frozen: these titles touch a tiny fraction of it.",
+    "max_len": 48, "batch": 64, "emb_dim": 384,
+    "lr_backbone": 2e-05, "lr_head": 0.001,
+    "note_lr": "2e-5 for the backbone, NOT the 1e-4 used for the CNN trunk. Transformers are far more fragile; 1e-4 destroys pretrained language weights in the first few hundred steps.",
+    "head": "ArcFace s=30 m=0.5", "warmup_epochs": 4, "ramp_epochs": 5, "epochs": 28,
+    "preprocessing": "lowercase + 'query: ' prefix",
+    "best_f1": 0.8216, "best_epoch": 19, "threshold": 0.50,
+    "final_epoch_f1": 0.8211, "final_precision": 0.915, "final_recall": 0.812,
+    "per_epoch_f1": {"1": 0.8099, "2": 0.7891, "3": 0.7942, "4": 0.7882, "5": 0.8126,
+                     "6": 0.8182, "7": 0.8186, "8": 0.8184, "9": 0.8215, "11": 0.8214,
+                     "14": 0.8204, "19": 0.8216, "24": 0.8206, "28": 0.8211},
+    "findings": [
+      "BEST SINGLE SIGNAL - beats the image model (0.7870) and TF-IDF (0.7771). +0.0802 over the same model frozen (0.7414).",
+      "Epoch 1 already hit 99.18% training accuracy with loss 0.04 - instant memorisation of all 8,811 products. Val F1 then got WORSE over epochs 2-4 (0.789/0.794/0.788). Same lesson as image run 1: training accuracy measures the discarded head.",
+      "THE MARGIN IS WHAT EARNED THE GAIN. Epochs 1-4 at m=0 sat at 0.79-0.81; as the margin ramped to 0.5 it rose to 0.8215. ArcFace's margin is worth about +0.03 here.",
+      "Converged at epoch 9 (0.8215). Epochs 10-28 oscillate in a 0.818-0.822 band - 19 epochs bought nothing.",
+      "Saved embeddings are from epoch 28 (0.8211), not best epoch 19 (0.8216); the 0.0005 difference is noise."
+    ],
+    "command": "colab_finetune_text.ipynb on a Colab T4"
+  },
   "multimodal_fusion": {
     "_comment": "The deliverable: photo model + title signals combined. All thresholds searched JOINTLY over 80 combinations, never tuned in isolation.",
     "image_alone": 0.7870,
@@ -93,7 +117,15 @@
       "image_AND_text":          {"f1": 0.7674, "thresholds": "img 0.35 / word 0.25 / char 0.40", "precision": 0.957, "recall": 0.703, "avg_predicted": 3.9,
                                   "note": "WORSE than either signal alone - precision 0.957 but recall collapses. Confirms the signals are complementary, so the rule must be OR, not AND."}
     },
-    "best": {"rule": "union of all three", "f1": 0.8588, "gain_over_best_single": 0.0718},
+    "with_finetuned_e5": {
+      "image_word_char_e5": {"f1": 0.8735, "thresholds": "0.50 / 0.40 / 0.55 / 0.55", "precision": 0.891, "recall": 0.912, "avg_predicted": 6.2},
+      "image_e5_only":      {"f1": 0.8826, "thresholds": "img 0.50 / e5 0.55", "precision": 0.927, "recall": 0.892, "avg_predicted": 5.8},
+      "e5_alone":           {"f1": 0.8263, "threshold": 0.45},
+      "KEY_FINDING": "image + e5 ALONE (0.8826) beats image + word + char + e5 (0.8735). TF-IDF is now REDUNDANT - adding it costs 0.0091. The fine-tuned text model absorbed everything TF-IDF contributed, so TF-IDF only injects extra false positives without finding new matches. The final system is two models, not three signals.",
+      "note": "e5 scores 0.8263 here vs 0.8211 in Colab because this grid includes 0.45 and Colab's did not. Same model, finer grid."
+    },
+    "best": {"rule": "image + fine-tuned e5", "f1": 0.8826, "gain_over_best_single": 0.0956,
+             "superseded": "image + TF-IDF union scored 0.8588 and was the best before the text model was fine-tuned"},
     "joint_vs_separate_tuning": {
       "each_signal_own_best": {"thresholds": "0.40 / 0.25 / 0.45", "f1": 0.8070},
       "searched_jointly":     {"thresholds": "0.45 / 0.40 / 0.55", "f1": 0.8588},

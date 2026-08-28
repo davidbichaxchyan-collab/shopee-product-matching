@@ -28,3 +28,5 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+e5_val_embeddings.npy
+e5_val_pids.txt
