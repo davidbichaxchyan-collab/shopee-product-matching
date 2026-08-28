@@ -311,6 +311,40 @@ other a branded "KAOSKU" banner with shirts on hangers.
 cases text solves trivially**, which is the argument for combining them, taken from the model's
 own errors rather than from theory.
 
+### What the FINAL system gets wrong
+
+Re-run against the fusion (`photo >= 0.50 OR title >= 0.55`), which also reports *which* signal
+caused each mistake:
+
+```
+                    false positives    missed matches
+image only (0.40)        1,853             6,777
+fusion (0.50/0.55)       2,152             2,924
+```
+
+Misses cut by **57%** for a 16% rise in false alarms — that trade is the entire +0.0956.
+
+**The title is now the main source of false positives** (1,741 vs the photo's 686), a flip from
+the image-only picture. And the worst ones are unfixable:
+
+`figures/effb0_224_ep13_fusion_fp_1.png` — two listings with **byte-identical titles**
+(`"Koko syubbanul muslimin koko azzahir koko baju"`), one showing a grid of white shirts and the
+other a grid of grey and black shirts. Same shirt line, different colourways, labelled as
+different products. Sellers copy-paste each other's titles, so the text signal has literally
+nothing to separate them.
+
+**Some of the remaining misses are labelling errors.**
+`figures/effb0_224_ep13_fusion_fn_1.png` — photo similarity **−0.054**, title **−0.071**, neither
+signal fired. The pair: `"Kaos (AA) Azmi Askandar"`, a promo image for a women's T-shirt
+collection, and `"SCUBA PREMIUM ANTI AIR MASKER"`, a man wearing a face mask. They share a
+`label_group`. That is not a model failure.
+
+*(One of the three worst misses was opened and confirmed; the other two look similar but were not
+inspected.)*
+
+The pattern across both categories: **the errors that remain are increasingly ones the labels
+themselves cannot support.**
+
 ### The mistakes neither model can fix
 
 `figures/effb0_224_ep13_fp_1.png`, similarity 1.000: both listings use the **byte-identical

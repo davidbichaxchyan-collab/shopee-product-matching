@@ -167,6 +167,17 @@
       "failure_types": ["catalogue/spec-sheet image vs styled lifestyle photo", "bulk/wholesale shot vs single-item shot", "colour-variant grid vs one colour"],
       "key_finding": "Its remaining misses almost all have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), so text solves exactly what the image model still gets wrong."
     },
+    "final_fusion_image_plus_e5": {
+      "thresholds": "photo >= 0.50 OR title >= 0.55",
+      "false_positives": 2152, "missed_matches": 2924,
+      "blame": {"photo_fired": 686, "title_fired": 1741, "both": 275,
+                "note": "The TITLE is now the main source of false positives, a flip from the image-only analysis."},
+      "vs_image_only": "image alone at 0.40 gave 1,853 false positives and 6,777 misses. Fusion cuts misses by 57% for a 16% rise in false alarms - that trade is the entire +0.0956.",
+      "top_false_positives": "Byte-identical titles for different colourways. e.g. two listings both titled 'Koko syubbanul muslimin koko azzahir koko baju', one a grid of white shirts and one a grid of grey/black shirts, labelled as different products. Sellers copy-paste titles, so the text signal has nothing to separate them.",
+      "top_missed_matches": "Neither signal fires and both similarities are NEGATIVE. At least one is a verified ground-truth error: 'Kaos (AA) Azmi Askandar' (a women's T-shirt collection promo) and 'SCUBA PREMIUM ANTI AIR MASKER' (a man in a face mask) share a label_group. Only 1 of the 3 was opened and confirmed - do not generalise further than that.",
+      "interpretation": "The remaining errors are increasingly ones the labels themselves cannot support, rather than model failures.",
+      "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.50 --text-ckpt e5_arcface.pt --text-threshold 0.55"
+    },
     "identical_image_different_label": {"val_listings": 3, "dataset_listings": 130,
       "note": "0.04% of val, 0.4% of dataset. Rare, but tops the false-positive list for BOTH models because identical files score exactly 1.000 - the most confident mistakes are the unfixable ones."},
     "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.40"

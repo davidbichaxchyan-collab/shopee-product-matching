@@ -68,14 +68,17 @@ def wrap(s, n=46):
     return "\n".join(lines[:3])
 
 
-def save_pair(a, b, sim, kind, path, title_a, title_b):
+def save_pair(a, b, sim, kind, path, title_a, title_b, subtitle=None):
     fig, axes = plt.subplots(1, 2, figsize=(9, 5.2))
     for ax, f, t in zip(axes, (a, b), (title_a, title_b)):
         ax.imshow(Image.open(os.path.join(TRAIN_IMAGES, f)).convert("RGB"))
         ax.set_title(wrap(t), fontsize=8)
         ax.axis("off")
-    fig.suptitle("%s   -   model similarity %.3f" % (kind, sim), fontsize=11, weight="bold")
-    fig.tight_layout()
+    head = kind if subtitle else "%s   -   model similarity %.3f" % (kind, sim)
+    fig.suptitle(head, fontsize=11, weight="bold")
+    if subtitle:
+        fig.text(0.5, 0.945, subtitle, ha="center", fontsize=9, color="#444")
+    fig.tight_layout(rect=(0, 0, 1, 0.94 if subtitle else 1.0))
     fig.savefig(path, dpi=110, bbox_inches="tight")
     plt.close(fig)
 
@@ -85,6 +88,10 @@ def main():
     p.add_argument("--ckpt", default=r"C:\ml\shopee-runs\v3_ep20.pt")
     p.add_argument("--threshold", type=float, default=0.55)
     p.add_argument("--n", type=int, default=5)
+    p.add_argument("--text-ckpt", default=None,
+                   help="analyse the FUSION instead: a pair counts as matched if the "
+                        "photo OR the title is confident")
+    p.add_argument("--text-threshold", type=float, default=0.55)
     args = p.parse_args()
 
     os.makedirs(FIGDIR, exist_ok=True)
@@ -107,38 +114,82 @@ def main():
     E = embed(enc, val, device, ck["img_size"])
     print("embedded %d listings from %s\n" % (len(pids), os.path.basename(args.ckpt)))
 
-    # ---- collect every wrong pair, above/below the threshold
+    # ---- optional second signal: analyse the fusion rather than the photo alone
+    Et = None
+    if args.text_ckpt:
+        from model import load_text_encoder, encode_titles
+        enc_t, tok, cfg = load_text_encoder(args.text_ckpt, device)
+        print("text model: epoch %s, val F1 %.4f" % (cfg["epoch"], cfg["val_f1"]))
+        Et = encode_titles(enc_t, tok, titles, cfg, device)
+        tag = tag + "_fusion"
+
+    # ---- collect every wrong pair
+    # In fusion mode a pair counts as matched when EITHER signal clears its cut-off,
+    # and each mistake records which signal was responsible -- a false positive
+    # caused by the photo is a different problem from one caused by the title.
     fp, fn = [], []
     for s in range(0, len(pids), 1024):
         e = min(s + 1024, len(pids))
         sim = E[s:e] @ E.T
+        simt = (Et[s:e] @ Et.T) if Et is not None else None
         for k in range(e - s):
             i = s + k
             row = sim[k]
+            rowt = simt[k] if simt is not None else None
             same = groups == groups[i]
-            for j in np.flatnonzero(row >= args.threshold):
+            hit_i = row >= args.threshold
+            hit_t = (rowt >= args.text_threshold) if rowt is not None else np.zeros_like(hit_i)
+            matched = hit_i | hit_t
+            for j in np.flatnonzero(matched):
                 if j > i and not same[j]:
-                    fp.append((float(row[j]), i, int(j)))       # said match, isn't
+                    fp.append((float(max(row[j], rowt[j] if rowt is not None else -1)),
+                               i, int(j), float(row[j]),
+                               float(rowt[j]) if rowt is not None else None))
             for j in np.flatnonzero(same):
-                if j > i and row[j] < args.threshold:
-                    fn.append((float(row[j]), i, int(j)))       # is match, missed
+                if j > i and not matched[j]:
+                    fn.append((float(max(row[j], rowt[j] if rowt is not None else -1)),
+                               i, int(j), float(row[j]),
+                               float(rowt[j]) if rowt is not None else None))
 
     fp.sort(reverse=True)      # most confident mistakes first
     fn.sort()                  # most badly missed first
 
-    print("at cut-off %.2f:  %d false positives, %d missed matches\n"
-          % (args.threshold, len(fp), len(fn)))
+    if Et is None:
+        print("at cut-off %.2f:  %d false positives, %d missed matches\n"
+              % (args.threshold, len(fp), len(fn)))
+    else:
+        blame_i = sum(1 for _, _, _, si, st in fp if si >= args.threshold)
+        blame_t = sum(1 for _, _, _, si, st in fp if st >= args.text_threshold)
+        print("\nFUSION at photo>=%.2f OR title>=%.2f:  %d false positives, %d missed matches"
+              % (args.threshold, args.text_threshold, len(fp), len(fn)))
+        print("  of the false positives, the photo fired on %d and the title on %d "
+              "(%d both)\n" % (blame_i, blame_t, blame_i + blame_t - len(fp)))
+
+    def who(si, st):
+        if st is None:
+            return ""
+        parts = []
+        if si >= args.threshold:
+            parts.append("photo")
+        if st >= args.text_threshold:
+            parts.append("title")
+        return "  [fired: %s]" % "+".join(parts) if parts else "  [neither fired]"
 
     for label, bucket, kind in [("FALSE POSITIVE (different products, called the same)", fp, "fp"),
                                 ("MISSED MATCH (same product, not found)", fn, "fn")]:
         print("=" * 74)
         print(label)
         print("=" * 74)
-        for rank, (sim, i, j) in enumerate(bucket[:args.n], 1):
+        for rank, (sim, i, j, si, st) in enumerate(bucket[:args.n], 1):
             path = os.path.join(FIGDIR, "%s_%s_%d.png" % (tag, kind, rank))
+            cap = ("photo %.3f   title %.3f" % (si, st)) if st is not None else None
             save_pair(files[i], files[j], sim, label.split(" (")[0], path,
-                      titles[i], titles[j])
-            print("\n%d. similarity %.3f   -> %s" % (rank, sim, path))
+                      titles[i], titles[j], subtitle=cap)
+            if st is None:
+                print("\n%d. similarity %.3f   -> %s" % (rank, sim, path))
+            else:
+                print("\n%d. photo %.3f  title %.3f%s   -> %s"
+                      % (rank, si, st, who(si, st), path))
             print("   A: %s" % titles[i][:70])
             print("   B: %s" % titles[j][:70])
             print("   images: %s | %s" % (files[i], files[j]))
