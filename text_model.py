@@ -30,13 +30,14 @@ whether that guess was actually worth anything.
 """
 
 import argparse
-import os
 import time
 import warnings
 
 import numpy as np
 
-warnings.filterwarnings("ignore")
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=UserWarning,
+                        module="transformers.tokenization_utils_base")
 
 from split import load_train, split_by_group
 from metrics import true_matches, baseline_self_only

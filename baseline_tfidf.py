@@ -31,7 +31,8 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 from split import load_train, split_by_group, describe, check_split, _synthetic
-from metrics import true_matches, baseline_self_only, f1_report, mean_f1
+from metrics import (true_matches, baseline_self_only, baseline_predict_all,
+                     f1_report, mean_f1)
 
 CHUNK = 2048          # rows of the similarity matrix held in memory at once
 UNION_MIN = 0.20      # thresholds below this are useless in the union and the
@@ -123,10 +124,15 @@ def main():
     posting_ids = val_df["posting_id"].tolist()
     truth = true_matches(val_df)
 
+    # Both ends of the range, measured on the real split rather than asserted.
+    # results.json quotes these two numbers and this is the command that prints them.
     floor = baseline_self_only(truth)
+    everything = baseline_predict_all(truth)
     print("")
-    print("  self-only floor        F1 %.4f   <- beat this or you have done "
+    print("  predict nothing        F1 %.4f   <- beat this or you have done "
           "nothing" % floor)
+    print("  predict everything     F1 %.4f   <- perfect recall, useless precision"
+          % everything)
     print("")
 
     setups = []

@@ -34,7 +34,7 @@ from torch.utils.data import DataLoader
 
 from split import load_train, split_by_group
 from dataset import ShopeeImages
-from metrics import true_matches, mean_f1, f1_components, baseline_self_only
+from metrics import true_matches, f1_components, baseline_self_only
 from model import load_encoder, get_device
 
 TFIDF_REF = 0.7771          # baseline_tfidf.py, same split
@@ -128,7 +128,7 @@ def main():
 
     summary = []
     for path in targets:
-        ck = torch.load(path, map_location="cpu")
+        ck = torch.load(path, map_location="cpu", weights_only=False)
         encoder = load_encoder(ck, device)
 
         name = os.path.basename(path)

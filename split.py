@@ -66,10 +66,14 @@ def group_sizes(df):
 
 
 def _bucket_of(size):
+    # A size below the first bucket (a group of 1) belongs at the SMALL end, not
+    # the large one. The fall-through used to send it to the last bucket, which
+    # would have filed a singleton product with the 10+ products. This dataset
+    # has no singletons, so it never fired -- but it would have been silent.
     for i, (lo, hi) in enumerate(SIZE_BUCKETS):
         if lo <= size <= hi:
             return i
-    return len(SIZE_BUCKETS) - 1
+    return 0 if size < SIZE_BUCKETS[0][0] else len(SIZE_BUCKETS) - 1
 
 
 def split_by_group(df, val_fraction=0.2, seed=0):

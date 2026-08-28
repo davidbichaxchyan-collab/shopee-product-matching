@@ -34,6 +34,7 @@ import os
 import time
 
 import numpy as np
+import scipy.sparse as sp
 import torch
 from torch.utils.data import DataLoader
 
@@ -42,10 +43,6 @@ from dataset import ShopeeImages
 from metrics import baseline_self_only, true_matches
 from model import load_encoder, get_device
 from baseline_tfidf import build_vectors
-
-TFIDF_REF = 0.7771
-IMAGE_REF = 0.7870
-
 
 # --------------------------------------------------------------- fast scoring
 # Predictions are kept as index sets rather than posting-id strings: the joint
@@ -80,7 +77,7 @@ def pr_idx(preds, truth):
     return float(np.mean(ps)), float(np.mean(rs)), float(np.mean(sizes))
 
 
-def neighbours(sim_rows, thresholds, n):
+def neighbours(sim_rows, thresholds):
     """{threshold: {i: set(indices)}} from a row-generator, in one pass."""
     out = {t: {} for t in thresholds}
     for i, row in sim_rows:
@@ -97,12 +94,92 @@ def row_iter(mat_fn, n, chunk=1024):
             yield s + k, block[k]
 
 
+def edge_warning(name, thresholds, grids):
+    """Warn if a winning cut-off landed on the edge of its search grid.
+
+    A best value at the end of a grid is not evidence of an optimum -- it only
+    says the search stopped there, and the real best may lie further out. This
+    is checked on every run rather than once, by hand, at the time.
+    """
+    hits = [("%.2f" % t, "%.2f..%.2f" % (g[0], g[-1]))
+            for t, g in zip(thresholds, grids) if t in (g[0], g[-1])]
+    if hits:
+        print("    NOTE: %s has %d cut-off(s) on a grid edge: %s -- widen the grid"
+              % (name, len(hits), ", ".join("%s in [%s]" % h for h in hits)))
+    return not hits
+
+
+# ------------------------------------------------------------- sparse scoring
+# The set-based functions above are correct and readable but cost about a quarter
+# of a second per combination, which is what forced the original grids to be
+# narrow -- and a narrow grid is how a threshold ends up sitting on its edge,
+# reported as an optimum it was never shown to be. The same arithmetic on sparse
+# boolean matrices runs in milliseconds, so the grid can be as wide as needed.
+#
+#   row i of N = the listings i claims to match at this cut-off
+#   row i of T = the listings i really matches
+#   F1_i = 2 * |N_i AND T_i| / (|N_i| + |T_i|)
+#
+# --verify cross-checks this against the set version, which stays in the file.
+
+
+def truth_matrix(groups):
+    """Boolean matrix: T[i, j] = do i and j share a label_group."""
+    n = len(groups)
+    rows, cols = [], []
+    by_group = {}
+    for i, g in enumerate(groups):
+        by_group.setdefault(g, []).append(i)
+    for members in by_group.values():
+        for i in members:
+            rows.extend([i] * len(members))
+            cols.extend(members)
+    return sp.csr_matrix((np.ones(len(rows), dtype=bool), (rows, cols)), shape=(n, n))
+
+
+def neighbour_matrix(sim_rows, thresholds, n):
+    """{threshold: boolean csr_matrix of who each listing claims to match}."""
+    idx = {t: [] for t in thresholds}
+    ptr = {t: [0] for t in thresholds}
+    for _, row in sim_rows:
+        for t in thresholds:
+            hit = np.flatnonzero(row >= t)
+            idx[t].append(hit)
+            ptr[t].append(ptr[t][-1] + len(hit))
+    out = {}
+    for t in thresholds:
+        cols = np.concatenate(idx[t]) if idx[t] else np.zeros(0, dtype=np.int64)
+        out[t] = sp.csr_matrix(
+            (np.ones(len(cols), dtype=bool), cols, np.array(ptr[t])), shape=(n, n))
+    return out
+
+
+def score(N, T):
+    """(F1, precision, recall, mean set size) for one boolean prediction matrix.
+
+    Every row contains the listing itself -- its self-similarity is 1.0, above
+    every cut-off -- so |N_i| is never 0 and neither divide can blow up.
+    """
+    pred = N.getnnz(axis=1).astype(np.float64)
+    hit = N.multiply(T).getnnz(axis=1).astype(np.float64)
+    true = T.getnnz(axis=1).astype(np.float64)
+    return (float((2.0 * hit / (pred + true)).mean()),
+            float((hit / pred).mean()),
+            float((hit / true).mean()),
+            float(pred.mean()))
+
+
+def f1_of(N, T):
+    return score(N, T)[0]
+
+
+
 # --------------------------------------------------------------- the signals
 
 
 @torch.no_grad()
 def image_embeddings(ckpt_path, frame, device, batch=64):
-    ck = torch.load(ckpt_path, map_location="cpu")
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     enc = load_encoder(ck, device)
     enc.eval()
     loader = DataLoader(ShopeeImages(frame, None, train=False, size=ck["img_size"]),
@@ -124,6 +201,8 @@ def main():
     ap.add_argument("--text-emb", default="e5_val_embeddings.npy",
                     help="fine-tuned e5 embeddings from Colab; skipped if absent")
     ap.add_argument("--text-pids", default="e5_val_pids.txt")
+    ap.add_argument("--verify", action="store_true",
+                    help="cross-check the sparse scorer against the set-based one")
     args = ap.parse_args()
 
     device = get_device()
@@ -167,118 +246,154 @@ def main():
     else:
         print("  (no %s -- running without the neural text signal)\n" % args.text_emb)
 
-    GI = [0.35, 0.40, 0.45, 0.50, 0.55]
-    GW = [0.25, 0.30, 0.35, 0.40]
-    GC = [0.40, 0.45, 0.50, 0.55]
-    GT = [0.40, 0.45, 0.50, 0.55, 0.60]
+    # Wide enough that every winner below is bracketed on both sides. The first
+    # pass used grids half this size; two of its winners sat on an edge, and both
+    # moved once the fence was taken away -- the "image AND text" rule by +0.029
+    # and the four-signal union by +0.009. A boundary optimum is not an optimum,
+    # it just means the search stopped there. edge_warning() re-checks every run.
+    GI = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]
+    GW = [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]
+    GC = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80]
+    GT = [0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75]
 
-    Ni = neighbours(row_iter(lambda s, e: E[s:e] @ E.T, n), GI, n)
-    Nw = neighbours(row_iter(lambda s, e: (Xw[s:e] @ Xw.T).toarray(), n), GW, n)
-    Nc = neighbours(row_iter(lambda s, e: (Xc[s:e] @ Xc.T).toarray(), n), GC, n)
-    Nt = (neighbours(row_iter(lambda s, e: Et[s:e] @ Et.T, n), GT, n)
+    T = truth_matrix(groups)
+    Ni = neighbour_matrix(row_iter(lambda a, b: E[a:b] @ E.T, n), GI, n)
+    Nw = neighbour_matrix(row_iter(lambda a, b: (Xw[a:b] @ Xw.T).toarray(), n), GW, n)
+    Nc = neighbour_matrix(row_iter(lambda a, b: (Xc[a:b] @ Xc.T).toarray(), n), GC, n)
+    Nt = (neighbour_matrix(row_iter(lambda a, b: Et[a:b] @ Et.T, n), GT, n)
           if Et is not None else None)
+
+    # ------------------------------------------- the sparse scorer, cross-checked
+    # Two implementations of one number is worth the ten seconds it costs: the
+    # sparse path is what makes the wide grid affordable, and an error in it would
+    # be invisible in every number below.
+    if args.verify:
+        print("VERIFY: sparse scorer vs the set-based one")
+        checks = [("image 0.45", Ni[0.45], {i: set(Ni[0.45].indices[
+            Ni[0.45].indptr[i]:Ni[0.45].indptr[i + 1]].tolist()) for i in range(n)}),
+            ("word 0.30", Nw[0.30], {i: set(Nw[0.30].indices[
+                Nw[0.30].indptr[i]:Nw[0.30].indptr[i + 1]].tolist()) for i in range(n)})]
+        ok = True
+        for label, M, as_sets in checks:
+            a = f1_of(M, T)
+            b = mean_f1_idx(as_sets, truth)
+            ok &= abs(a - b) < 1e-12
+            print("  %-12s sparse %.10f   sets %.10f   %s"
+                  % (label, a, b, "OK" if abs(a - b) < 1e-12 else "MISMATCH"))
+        union = Ni[0.45].maximum(Nw[0.30])
+        a = f1_of(union, T)
+        b = mean_f1_idx({i: set(Ni[0.45].indices[Ni[0.45].indptr[i]:Ni[0.45].indptr[i + 1]]
+                                .tolist()) | set(Nw[0.30].indices[
+                                    Nw[0.30].indptr[i]:Nw[0.30].indptr[i + 1]].tolist())
+                         for i in range(n)}, truth)
+        ok &= abs(a - b) < 1e-12
+        print("  %-12s sparse %.10f   sets %.10f   %s"
+              % ("their union", a, b, "OK" if abs(a - b) < 1e-12 else "MISMATCH"))
+        if not ok:
+            raise SystemExit("the two scorers disagree -- do not trust anything below")
+        print()
 
     # ---------------------------------------------------- each signal alone
     print("EACH SIGNAL ON ITS OWN")
     singles = [("image", Ni, GI), ("text word", Nw, GW), ("text char", Nc, GC)]
     if Nt is not None:
         singles.append(("text e5", Nt, GT))
+    solo_best = {}
     for label, N, grid in singles:
-        best = max(((mean_f1_idx(N[t], truth), t) for t in grid))
+        best = max(((f1_of(N[t], T), t) for t in grid))
+        solo_best[label] = best
         print("  %-12s F1 %.4f  (cut-off %.2f)" % (label, best[0], best[1]))
+        edge_warning(label, (best[1],), (grid,))
 
     # ---------------------------------------------------- text only, jointly
-    best_txt = (-1, None, None)
-    for tw, tc in itertools.product(GW, GC):
-        u = {i: Nw[tw][i] | Nc[tc][i] for i in range(n)}
-        f = mean_f1_idx(u, truth)
-        if f > best_txt[0]:
-            best_txt = (f, tw, tc)
-    print("\n  text word+char union   F1 %.4f  (%.2f / %.2f)" % best_txt)
+    best_txt = max(((f1_of(Nw[tw].maximum(Nc[tc]), T), tw, tc)
+                    for tw, tc in itertools.product(GW, GC)))
+    print()
+    print("  text word+char union   F1 %.4f  (%.2f / %.2f)" % best_txt)
+    edge_warning("text word+char union", best_txt[1:], (GW, GC))
 
     # ---------------------------------------------------- fusion rules
-    print("\nFUSION  (all thresholds searched jointly, %d combinations)"
+    print()
+    print("FUSION  (all thresholds searched jointly, %d combinations per rule)"
           % (len(GI) * len(GW) * len(GC)))
     results = {}
 
-    best = (-1, None)
-    for ti, tw, tc in itertools.product(GI, GW, GC):
-        u = {i: Ni[ti][i] | Nw[tw][i] | Nc[tc][i] for i in range(n)}
-        f = mean_f1_idx(u, truth)
-        if f > best[0]:
-            best = (f, (ti, tw, tc), u)
-    results["union of all three"] = best
+    def search3(combine):
+        best = (-1.0, None, None)
+        for ti, tw, tc in itertools.product(GI, GW, GC):
+            M = combine(Ni[ti], Nw[tw], Nc[tc])
+            f = f1_of(M, T)
+            if f > best[0]:
+                best = (f, (ti, tw, tc), M)
+        return best
 
-    best = (-1, None)
-    for ti, tw, tc in itertools.product(GI, GW, GC):
-        u = {i: Ni[ti][i] | (Nw[tw][i] & Nc[tc][i]) for i in range(n)}
-        f = mean_f1_idx(u, truth)
-        if f > best[0]:
-            best = (f, (ti, tw, tc), u)
-    results["image OR (word AND char)"] = best
-
-    best = (-1, None)
-    for ti, tw, tc in itertools.product(GI, GW, GC):
-        txt = {i: Nw[tw][i] | Nc[tc][i] for i in range(n)}
-        u = {i: Ni[ti][i] & txt[i] for i in range(n)}
-        f = mean_f1_idx(u, truth)
-        if f > best[0]:
-            best = (f, (ti, tw, tc), u)
-    results["image AND text"] = best
+    results["union of all three"] = search3(
+        lambda i, w, c: i.maximum(w).maximum(c))
+    results["image OR (word AND char)"] = search3(
+        lambda i, w, c: i.maximum(w.multiply(c)))
+    results["image AND text"] = search3(
+        lambda i, w, c: i.multiply(w.maximum(c)))
 
     print("  %-26s %-9s %-18s %-10s %-8s %-8s"
           % ("rule", "F1", "cut-offs (img/w/c)", "precision", "recall", "found"))
-    for name, (f, th, preds) in sorted(results.items(), key=lambda kv: -kv[1][0]):
-        p, r, sz = pr_idx(preds, truth)
+    for name, (f, th, M) in sorted(results.items(), key=lambda kv: -kv[1][0]):
+        _, p, r, sz = score(M, T)
         print("  %-26s %-9.4f %-18s %-10.3f %-8.3f %-8.1f"
               % (name, f, "%.2f / %.2f / %.2f" % th, p, r, sz))
+        edge_warning(name, th, (GI, GW, GC))
 
     # ---------------------------------------------------- with the e5 signal
     # Does the fine-tuned text model ADD anything on top of TF-IDF, or is it just
     # a better version of the same information? Two text signals that fail on the
     # same listings are worth no more than one.
     if Nt is not None:
-        print("\nADDING THE FINE-TUNED TEXT MODEL  (%d combinations)"
+        print()
+        print("ADDING THE FINE-TUNED TEXT MODEL  (%d combinations)"
               % (len(GI) * len(GW) * len(GC) * len(GT)))
-        best4 = (-1, None, None)
+        best4 = (-1.0, None, None)
         for ti, tw, tc, tt in itertools.product(GI, GW, GC, GT):
-            u = {i: Ni[ti][i] | Nw[tw][i] | Nc[tc][i] | Nt[tt][i] for i in range(n)}
-            f = mean_f1_idx(u, truth)
+            M = Ni[ti].maximum(Nw[tw]).maximum(Nc[tc]).maximum(Nt[tt])
+            f = f1_of(M, T)
             if f > best4[0]:
-                best4 = (f, (ti, tw, tc, tt), u)
-        p, r, sz = pr_idx(best4[2], truth)
+                best4 = (f, (ti, tw, tc, tt), M)
+        _, p, r, sz = score(best4[2], T)
         print("  image + word + char + e5   F1 %.4f  (%.2f / %.2f / %.2f / %.2f)"
               "  precision %.3f  recall %.3f  found %.1f"
               % ((best4[0],) + best4[1] + (p, r, sz)))
+        edge_warning("image+word+char+e5", best4[1], (GI, GW, GC, GT))
 
-        best_ie = (-1, None, None)
+        best_ie = (-1.0, None, None)
         for ti, tt in itertools.product(GI, GT):
-            u = {i: Ni[ti][i] | Nt[tt][i] for i in range(n)}
-            f = mean_f1_idx(u, truth)
+            M = Ni[ti].maximum(Nt[tt])
+            f = f1_of(M, T)
             if f > best_ie[0]:
-                best_ie = (f, (ti, tt), u)
-        p, r, sz = pr_idx(best_ie[2], truth)
+                best_ie = (f, (ti, tt), M)
+        _, p, r, sz = score(best_ie[2], T)
         print("  image + e5 only            F1 %.4f  (%.2f / %.2f)"
               "              precision %.3f  recall %.3f  found %.1f"
               % ((best_ie[0],) + best_ie[1] + (p, r, sz)))
+        edge_warning("image+e5", best_ie[1], (GI, GT))
 
         results["union of all four"] = best4
         results["image + e5 only"] = best_ie
-        gain = best4[0] - results["union of all three"][0]
-        print("\n  e5 on top of image+TF-IDF is worth %+.4f" % gain)
-        print("  %s" % ("it adds information TF-IDF does not have"
+        gain = best4[0] - best_ie[0]
+        print()
+        print("  keeping TF-IDF alongside the fine-tuned text model is worth %+.4f"
+              % gain)
+        print("  %s" % ("it still adds matches e5 does not find"
                         if gain > 0.003 else
-                        "it mostly duplicates TF-IDF -- two text signals, same failures"))
+                        "nothing measurable -- e5 has absorbed what TF-IDF contributed, "
+                        "so the simpler two-model system is the one to ship"))
 
     # ------------------------------------------- the trap, measured again
     # Each signal's own best cut-off, naively unioned -- the tempting shortcut.
-    solo = {}
-    for label, N, grid in [("i", Ni, GI), ("w", Nw, GW), ("c", Nc, GC)]:
-        solo[label] = max(((mean_f1_idx(N[t], truth), t) for t in grid))[1]
-    naive = {i: Ni[solo["i"]][i] | Nw[solo["w"]][i] | Nc[solo["c"]][i] for i in range(n)}
-    f_naive = mean_f1_idx(naive, truth)
+    solo = {k: solo_best[v][1] for k, v in
+            [("i", "image"), ("w", "text word"), ("c", "text char")]}
+    naive = Ni[solo["i"]].maximum(Nw[solo["w"]]).maximum(Nc[solo["c"]])
+    f_naive = f1_of(naive, T)
     f_joint, th_joint, _ = results["union of all three"]
-    print("\nTUNED SEPARATELY vs TUNED TOGETHER")
+    print()
+    print("TUNED SEPARATELY vs TUNED TOGETHER")
     print("  each signal's own best  %.2f / %.2f / %.2f  ->  F1 %.4f"
           % (solo["i"], solo["w"], solo["c"], f_naive))
     print("  searched jointly        %.2f / %.2f / %.2f  ->  F1 %.4f"
@@ -286,13 +401,30 @@ def main():
     print("  tuning the parts in isolation costs %.4f F1" % (f_joint - f_naive))
     print("  (every cut-off is TIGHTER in the union: it only ever ADDS matches)")
 
+    # The gain has to be measured against the STRONGEST single signal, not against
+    # the image model. Once e5 was fine-tuned it became the best single signal on
+    # its own, so quoting the fusion against the image score overstates what fusing
+    # actually bought -- by more than the fusion gain itself.
     top = max(results.items(), key=lambda kv: kv[1][0])
-    print("\n" + "=" * 70)
-    print("  image alone   %.4f" % IMAGE_REF)
-    print("  text alone    %.4f" % best_txt[0])
-    print("  BEST FUSION   %.4f   (%s)" % (top[1][0], top[0]))
-    print("  gain over the better single signal: %+.4f"
-          % (top[1][0] - max(IMAGE_REF, best_txt[0])))
+    candidates = {"image": solo_best["image"][0],
+                  "text (word+char union)": best_txt[0]}
+    if "text e5" in solo_best:
+        candidates["text (fine-tuned e5)"] = solo_best["text e5"][0]
+    best_single_name = max(candidates, key=candidates.get)
+    best_single = candidates[best_single_name]
+
+    print()
+    print("=" * 70)
+    for label, value in sorted(candidates.items(), key=lambda kv: -kv[1]):
+        print("  %-24s %.4f%s"
+              % (label, value,
+                 "   <-- best single signal" if label == best_single_name else ""))
+    print("  %-24s %.4f   (%s)" % ("BEST FUSION", top[1][0], top[0]))
+    print("  gain over the best single signal: %+.4f" % (top[1][0] - best_single))
+    if "text e5" in solo_best:
+        print("  (against the image model alone it is %+.4f -- the bigger number,"
+              % (top[1][0] - candidates["image"]))
+        print("   and the wrong one to quote once a single signal beats the image)")
     print("=" * 70)
 
 

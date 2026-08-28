@@ -88,7 +88,7 @@ def fig_journey(res):
         ("ImageNet weights, NO training",    t["imagenet_mobilenet_v2_frozen"]["f1"], "#55A868"),
         ("TF-IDF on titles",                 b["tfidf_union"]["f1"],        "#4C72B0"),
         ("EfficientNet-B0 fine-tuned",       f["f1"],                       "#55A868"),
-        ("e5-small fine-tuned (text)",       res["text_model_finetuned"]["best_f1"], "#4C72B0"),
+        ("e5-small fine-tuned (text)",       res["text_model_finetuned"]["f1"], "#4C72B0"),
         ("image + TF-IDF",                   res["multimodal_fusion"]["rules"]["union_of_all_three"]["f1"], "#8172B3"),
         ("MULTIMODAL: image + e5",           res["multimodal_fusion"]["best"]["f1"], "#8172B3"),
     ]
@@ -134,7 +134,7 @@ def fig_tradeoff(ckpt):
     pids = val["posting_id"].tolist()
     truth = true_matches(val)
 
-    ck = torch.load(ckpt, map_location="cpu")
+    ck = torch.load(ckpt, map_location="cpu", weights_only=False)
     enc = load_encoder(ck, device)
     E = embed(enc, val, device, ck["img_size"])
     rows, best, _ = sweep(E, pids, truth, GRID)

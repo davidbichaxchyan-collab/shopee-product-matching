@@ -28,8 +28,11 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- rebuildable caches and large exported artefacts
+# The catalogue cache predict.py builds, and the title embeddings the Colab
+# notebook exports. Both are regenerated from the checkpoints -- see the
+# 'Getting the trained models' section of the README.
+index/
 e5_val_embeddings.npy
 e5_val_pids.txt
-
-# ---- rebuildable caches
-index/

@@ -26,6 +26,8 @@ score collapses to the predict-everything baseline. Batchnorm centres each dimen
 across the batch and kills that shared direction.
 """
 
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -206,6 +208,20 @@ class ArcFace(nn.Module):
     ArcFace forces that by grading the model as if the correct answer were m radians
     further away than it really is. To score well anyway, the encoder has to pull
     matching photos genuinely closer.
+
+    THE theta + m > pi CASE
+    -----------------------
+    cos() turns back upward past pi, so for a sample whose angle to its own class
+    is already wider than pi - m, cos(theta + m) is LARGER than cos(theta) and the
+    penalty silently becomes a reward -- the loss pushes that sample further away.
+    The paper falls back to a straight line, cos(theta) - m*sin(m), in that region,
+    which keeps the penalty monotonic. That fallback is applied below.
+
+    It fires only on samples that are more than pi - m radians from their own class
+    centre, which is rare after the first epochs. It was NOT in the code that
+    produced the runs reported in results.json; those runs used the margin warm-up
+    to avoid the same region instead. Reproduce the reported numbers from the
+    published checkpoints, not by retraining.
     """
 
     def __init__(self, emb_dim, n_classes, s=30.0, m=0.50):
@@ -222,7 +238,17 @@ class ArcFace(nn.Module):
         theta = torch.acos(cosine_clamped)
 
         batch_idx = torch.arange(emb.size(0), device=emb.device)
-        target_cosine = torch.cos(theta[batch_idx, labels] + self.m)
+        target_theta = theta[batch_idx, labels]
+        target_cos = cosine_clamped[batch_idx, labels]
+
+        # cos(theta + m) while theta + m <= pi; the paper's linear fallback past it.
+        # At m = 0 (the warm-up epochs) cos(pi - 0) = -1, every clamped cosine is
+        # above it, and this reduces to leaving the logit untouched.
+        target_cosine = torch.where(
+            target_cos > math.cos(math.pi - self.m),
+            torch.cos(target_theta + self.m),
+            target_cos - self.m * math.sin(self.m),
+        )
 
         output = cosine.clone()
         output[batch_idx, labels] = target_cosine
@@ -279,7 +305,7 @@ def load_text_encoder(ckpt_path, device=None):
     """
     from transformers import AutoTokenizer
 
-    ck = torch.load(ckpt_path, map_location="cpu")
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     name = ck.get("model", "intfloat/multilingual-e5-small")
     enc = TextEncoder(name, emb_dim=ck.get("emb_dim", 384))
     enc.load_state_dict(ck["encoder"])

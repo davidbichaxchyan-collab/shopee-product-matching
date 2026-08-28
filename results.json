@@ -1,18 +1,20 @@
 {
   "_comment": "Every number here was measured on the same group-safe validation split (6,863 listings, 2,203 products, seed 0, val_fraction 0.2). Reproduce with the command listed against each entry. Do not edit by hand without re-running.",
+  "_threshold_grids": "Every joint threshold search runs on a grid wide enough that the winning cut-off is bracketed on both sides. fusion.py checks this on every run (edge_warning) and says so if a winner lands on an edge. An earlier, narrower grid put three winners on their boundary and mis-stated two conclusions: the 'image AND text' rule by 0.042, and the value of keeping TF-IDF by 0.009.",
   "split": {
     "train_listings": 27387, "train_products": 8811,
     "val_listings": 6863, "val_products": 2203,
     "command": "python split.py"
   },
   "baselines": {
-    "predict_nothing":   {"f1": 0.4600, "note": "self-only floor; a listing always matches itself", "command": "python metrics.py"},
-    "predict_everything":{"f1": 0.0017, "note": "perfect recall, useless precision", "command": "python metrics.py"},
+    "predict_nothing":   {"f1": 0.4600, "note": "self-only floor; a listing always matches itself", "command": "python baseline_tfidf.py"},
+    "predict_everything":{"f1": 0.0017, "note": "perfect recall, useless precision", "command": "python baseline_tfidf.py"},
     "tfidf_word_1_2gram":{"f1": 0.7593, "threshold": 0.25, "command": "python baseline_tfidf.py"},
     "tfidf_char_3_5gram":{"f1": 0.7702, "threshold": 0.45, "command": "python baseline_tfidf.py"},
     "tfidf_union":       {"f1": 0.7771, "threshold": "0.30 / 0.50", "precision": 0.859, "recall": 0.791,
                           "note": "thresholds searched jointly; using each part's own best costs 0.013",
-                          "command": "python baseline_tfidf.py"}
+                          "command": "python baseline_tfidf.py"},
+    "_note_on_commands": "metrics.py runs hand-computed self-tests on a six-row toy set, NOT on this split - it prints 0.6389, not 0.4600. The two baselines above are printed by baseline_tfidf.py, which measures them on the real validation half."
   },
   "transfer_learning_evidence": {
     "random_weights_cnn":      {"f1": 0.4600, "true_pair_sim": 0.956, "other_pair_sim": 0.945,
@@ -21,6 +23,7 @@
                                 "note": "no training at all; beats 2h of from-scratch training"}
   },
   "image_model_runs": {
+    "_comment": "Reproduced end to end, with outputs, in experiments.ipynb.",
     "run1_scratch_no_batchnorm": {
       "f1": 0.0017, "train_accuracy": 0.995, "epochs": 12, "img_size": 128,
       "note": "collapsed: all val pairs >0.95 similar, every threshold identical. Loss stalled at 6.38 vs 9.08 random. Epoch-1 loss 13.48 was worse than random - margin applied before any signal existed."
@@ -31,10 +34,10 @@
     },
     "run3_added_hold_phase": {
       "f1": 0.6435, "threshold": 0.55, "precision": 0.971, "recall": 0.540,
-      "train_accuracy": 0.565, "epochs": 20, "img_size": 128,
+      "train_accuracy": 0.565, "epochs": 20, "img_size": 128, "alikeness": 0.032,
       "per_epoch_f1": {"10": 0.6355, "12": 0.6399, "14": 0.6397, "16": 0.6427, "18": 0.6435, "20": 0.6435},
       "note": "10 epochs holding the margin is where learning happened (train error 7.34 -> 3.07). But val F1 moved +0.008 over those same epochs: overfitting. From-scratch ceiling.",
-      "command": "python evaluate.py --ckpt C:/ml/shopee-runs/v3_ep20.pt"
+      "command": "experiments.ipynb, last code cell (committed with outputs)"
     }
   },
   "final_model_efficientnet_b0": {
@@ -57,7 +60,7 @@
     "f1_without_lowercasing": 0.6214,
     "lowercasing_gain": 0.0422,
     "note": "LOSES to TF-IDF (0.7771). The model is paraphrase-trained: it places sentences that MEAN the same thing together, which is the wrong sensitivity for product identity - two different plastic jars are semantically similar, and 'Hugo 103' vs 'Hugo 104' are near-identical in meaning. TF-IDF wins because product titles are keyword soup where a rare token like PP-33 is a near-perfect identifier. Semantic similarity is not product identity.",
-    "lowercase_note": "25.6% of titles are mostly UPPERCASE and the multilingual tokenizer is case-sensitive: 'MASKER KAIN' -> 'MAS KER K AIN' (15 pieces) vs 'masker kain' -> 'masker kain' (9 pieces), 12.2% fewer pieces over 4,000 titles. Lowercasing is worth +0.0422 F1 - about 5x what 11 extra image-model epochs bought (+0.0087).",
+    "lowercase_note": "25.6% of titles are mostly UPPERCASE and the multilingual tokenizer is case-sensitive: 'MASKER KAIN' -> 'MAS KER K AIN' (15 pieces) vs 'masker kain' -> 'masker kain' (9 pieces), 12.2% fewer pieces over 4,000 titles. Lowercasing is worth +0.0422 F1 - about 5x what 11 extra from-scratch epochs bought (+0.0087).",
     "command": "python text_model.py  |  python text_model.py --ablate"
   },
   "frozen_text_model_comparison": {
@@ -93,38 +96,44 @@
     "note_lr": "2e-5 for the backbone, NOT the 1e-4 used for the CNN trunk. Transformers are far more fragile; 1e-4 destroys pretrained language weights in the first few hundred steps.",
     "head": "ArcFace s=30 m=0.5", "warmup_epochs": 4, "ramp_epochs": 5, "epochs": 28,
     "preprocessing": "lowercase + 'query: ' prefix",
-    "best_f1": 0.8216, "best_epoch": 19, "threshold": 0.50,
-    "final_epoch_f1": 0.8211, "final_precision": 0.915, "final_recall": 0.812,
+    "published_checkpoint": "e5_arcface.pt, epoch 19",
+    "f1": 0.8272, "threshold": 0.45,
+    "f1_recorded_in_checkpoint": 0.8216,
+    "note_two_numbers": "The checkpoint records 0.8216 because the Colab grid stepped 0.40 -> 0.50 and had no 0.45. Re-scored locally on the finer grid the SAME weights give 0.8272. Same model, same split; a coarse grid missed the optimum by 0.0056. The notebook's grid now includes 0.45.",
     "per_epoch_f1": {"1": 0.8099, "2": 0.7891, "3": 0.7942, "4": 0.7882, "5": 0.8126,
                      "6": 0.8182, "7": 0.8186, "8": 0.8184, "9": 0.8215, "11": 0.8214,
                      "14": 0.8204, "19": 0.8216, "24": 0.8206, "28": 0.8211},
     "findings": [
-      "BEST SINGLE SIGNAL - beats the image model (0.7870) and TF-IDF (0.7771). +0.0802 over the same model frozen (0.7414).",
+      "BEST SINGLE SIGNAL - beats the image model (0.7870) and TF-IDF (0.7771). +0.0858 over the same model frozen (0.7414).",
       "Epoch 1 already hit 99.18% training accuracy with loss 0.04 - instant memorisation of all 8,811 products. Val F1 then got WORSE over epochs 2-4 (0.789/0.794/0.788). Same lesson as image run 1: training accuracy measures the discarded head.",
       "THE MARGIN IS WHAT EARNED THE GAIN. Epochs 1-4 at m=0 sat at 0.79-0.81; as the margin ramped to 0.5 it rose to 0.8215. ArcFace's margin is worth about +0.03 here.",
       "Converged at epoch 9 (0.8215). Epochs 10-28 oscillate in a 0.818-0.822 band - 19 epochs bought nothing.",
-      "Saved embeddings are from epoch 28 (0.8211), not best epoch 19 (0.8216); the 0.0005 difference is noise."
+      "FIXED: the exported embeddings used to come from the final epoch while the published checkpoint was the best epoch, so the fused score was measured with one model and every prediction made with another. The notebook now reloads the saved checkpoint before exporting."
     ],
     "command": "colab_finetune_text.ipynb on a Colab T4"
   },
   "multimodal_fusion": {
-    "_comment": "The deliverable: photo model + title signals combined. All thresholds searched JOINTLY over 80 combinations, never tuned in isolation.",
+    "_comment": "The deliverable: photo model + title signals combined. All thresholds searched JOINTLY on grids wide enough that no winner sits on an edge.",
     "image_alone": 0.7870,
-    "text_alone":  0.7771,
+    "tfidf_union_alone": 0.7771,
+    "e5_alone": 0.8272,
     "rules": {
       "union_of_all_three":      {"f1": 0.8588, "thresholds": "img 0.45 / word 0.40 / char 0.55", "precision": 0.896, "recall": 0.882, "avg_predicted": 5.6},
       "image_OR_(word_AND_char)":{"f1": 0.8587, "thresholds": "img 0.45 / word 0.30 / char 0.45", "precision": 0.901, "recall": 0.877, "avg_predicted": 5.5},
-      "image_AND_text":          {"f1": 0.7674, "thresholds": "img 0.35 / word 0.25 / char 0.40", "precision": 0.957, "recall": 0.703, "avg_predicted": 3.9,
-                                  "note": "WORSE than either signal alone - precision 0.957 but recall collapses. Confirms the signals are complementary, so the rule must be OR, not AND."}
+      "image_AND_text":          {"f1": 0.8094, "thresholds": "img 0.25 / word 0.15 / char 0.30", "precision": 0.884, "recall": 0.818, "avg_predicted": 5.4,
+                                  "note": "Beats the image model alone but loses to the text model alone and sits 0.074 below the union. To keep any recall the search has to loosen every cut-off, which costs precision too. Two signals that fail on different listings want OR, not AND. NOTE: on the earlier narrow grid this rule scored 0.7674 and the README claimed it was 'worse than either signal alone'. That claim was a grid artefact and has been corrected."}
     },
     "with_finetuned_e5": {
-      "image_word_char_e5": {"f1": 0.8735, "thresholds": "0.50 / 0.40 / 0.55 / 0.55", "precision": 0.891, "recall": 0.912, "avg_predicted": 6.2},
-      "image_e5_only":      {"f1": 0.8826, "thresholds": "img 0.50 / e5 0.55", "precision": 0.927, "recall": 0.892, "avg_predicted": 5.8},
-      "e5_alone":           {"f1": 0.8263, "threshold": 0.45},
-      "KEY_FINDING": "image + e5 ALONE (0.8826) beats image + word + char + e5 (0.8735). TF-IDF is now REDUNDANT - adding it costs 0.0091. The fine-tuned text model absorbed everything TF-IDF contributed, so TF-IDF only injects extra false positives without finding new matches. The final system is two models, not three signals.",
-      "note": "e5 scores 0.8263 here vs 0.8211 in Colab because this grid includes 0.45 and Colab's did not. Same model, finer grid."
+      "image_word_char_e5": {"f1": 0.8833, "thresholds": "0.50 / 0.70 / 0.80 / 0.50", "precision": 0.909, "recall": 0.910, "avg_predicted": 6.1, "combinations_searched": 20449},
+      "image_e5_only":      {"f1": 0.8832, "thresholds": "img 0.50 / e5 0.50", "precision": 0.909, "recall": 0.909, "avg_predicted": 6.1, "combinations_searched": 121},
+      "KEY_FINDING": "Keeping TF-IDF alongside the fine-tuned text model is worth +0.0001 - nothing. The joint search pushes the TF-IDF cut-offs out to 0.70 and 0.80, which is the search switching them off. And the 0.0001 is not a real lead: the four-signal rule searched 169x more threshold combinations on the same 6,863 listings, so winning by 0.0001 is validation-set overfitting, not a better system. The final system is two models, not three signals.",
+      "note_correction": "On the earlier narrow grid this comparison read 0.8735 vs 0.8826 and the README concluded that keeping TF-IDF COST 0.0091. That was a grid artefact. The honest conclusion is that TF-IDF adds nothing measurable, and the two-model system is preferred for being simpler, not for scoring higher."
     },
-    "best": {"rule": "image + fine-tuned e5", "f1": 0.8826, "gain_over_best_single": 0.0956,
+    "best": {"rule": "image + fine-tuned e5", "f1": 0.8832,
+             "thresholds": "photo >= 0.50 OR title >= 0.50",
+             "gain_over_best_single_signal": 0.0560,
+             "gain_over_image_model": 0.0962,
+             "note": "The gain must be quoted against the BEST single signal, which is the fine-tuned text model at 0.8272 - not against the image model at 0.7870. The larger number (0.0962) was what an earlier version of this file reported; it overstates the value of fusing by more than the fusion gain itself.",
              "superseded": "image + TF-IDF union scored 0.8588 and was the best before the text model was fine-tuned"},
     "joint_vs_separate_tuning": {
       "each_signal_own_best": {"thresholds": "0.40 / 0.25 / 0.45", "f1": 0.8070},
@@ -132,27 +141,44 @@
       "cost_of_tuning_separately": 0.0517,
       "note": "Every cut-off is TIGHTER inside the union, because a union only ever ADDS matches. The same trap appeared on the word/char baseline where it cost 0.013; with three signals it costs 0.0517 - more than half the entire fusion gain."
     },
-    "why_it_works": "Recall rises from 0.765 (image) and 0.791 (text) to 0.882. The photo model's remaining misses have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), which TF-IDF catches for free; TF-IDF's misses are sellers using completely different words, who often share a photo.",
-    "command": "python fusion.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt"
+    "why_it_works": "Recall rises from 0.765 (image) and 0.812 (fine-tuned e5) to 0.909. The photo model's remaining misses have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), which the text side catches; the text model's misses are sellers using completely different words, who often share a photo.",
+    "command": "python fusion.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --verify"
   },
   "contribution_sizes": {
-    "_comment": "What each decision was actually worth, measured on the same split.",
-    "fine_tuning_image_vs_frozen_imagenet": 0.0955,
-    "fusing_image_with_text": 0.0718,
+    "_comment": "What each decision was actually worth, measured on the same split. Note the last row against the rest: every large gain came from a decision, not from more training.",
+    "fine_tuning_the_image_model_vs_frozen_imagenet": 0.0955,
+    "fine_tuning_the_text_model_vs_frozen_e5": 0.0858,
+    "fusing_image_with_the_finetuned_text_model": 0.0560,
     "tuning_the_fusion_jointly_vs_separately": 0.0517,
     "lowercasing_titles_before_the_text_model": 0.0422,
-    "eleven_extra_image_training_epochs": 0.0087
+    "eleven_extra_from_scratch_training_epochs": 0.0087
   },
   "catalogue_scaling": {
-    "_comment": "Does 0.7870 survive a bigger search space? Scoring stays on the same 6,863 validation listings; only the pool they may retrieve from grows, padded with training listings whose products appear nowhere in validation (so every match to one is a false positive by construction).",
-    "6863":  {"distractors": 0,     "f1": 0.7870, "threshold": 0.40, "precision": 0.913, "recall": 0.765},
-    "9863":  {"distractors": 3000,  "f1": 0.7705, "threshold": 0.45, "precision": 0.928, "recall": 0.732},
-    "13863": {"distractors": 7000,  "f1": 0.7562, "threshold": 0.45, "precision": 0.902, "recall": 0.732},
-    "19863": {"distractors": 13000, "f1": 0.7371, "threshold": 0.50, "precision": 0.910, "recall": 0.702},
-    "26863": {"distractors": 20000, "f1": 0.7255, "threshold": 0.50, "precision": 0.890, "recall": 0.702},
-    "34250": {"distractors": 27387, "f1": 0.7146, "threshold": 0.50, "precision": 0.872, "recall": 0.702},
-    "note": "A 5x larger catalogue costs 0.0723 F1 (9.2% relative) and only 4 points of precision (0.913 -> 0.872). Graceful degradation, not collapse - evidence the embeddings genuinely separate products rather than exploiting a small search space. The best cut-off correctly rises 0.40 -> 0.50 as the catalogue grows.",
-    "command": "python scale_test.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt"
+    "_comment": "Does the score survive a bigger search space? Scoring stays on the same 6,863 validation listings; only the pool they may retrieve from grows, padded with training listings whose products appear nowhere in validation (so every match to one is a false positive by construction).",
+    "_two_columns": "'retuned' picks the best cut-off at every catalogue size, which assumes you may look at the answers again each time the catalogue grows. 'held' keeps the cut-off where the SMALL catalogue put it - the only thing you can actually do, because a growing catalogue does not arrive with labels. The held column is the honest one.",
+    "photo_only": {
+      "6863":  {"distractors": 0,     "retuned": 0.7870, "threshold": 0.40, "precision": 0.913, "recall": 0.765, "held": 0.7870},
+      "9863":  {"distractors": 3000,  "retuned": 0.7705, "threshold": 0.45, "precision": 0.928, "recall": 0.732, "held": 0.7652},
+      "13863": {"distractors": 7000,  "retuned": 0.7562, "threshold": 0.45, "precision": 0.902, "recall": 0.732, "held": 0.7416},
+      "19863": {"distractors": 13000, "retuned": 0.7371, "threshold": 0.50, "precision": 0.910, "recall": 0.702, "held": 0.7110},
+      "26863": {"distractors": 20000, "retuned": 0.7255, "threshold": 0.50, "precision": 0.890, "recall": 0.702, "held": 0.6843},
+      "34250": {"distractors": 27387, "retuned": 0.7146, "threshold": 0.50, "precision": 0.872, "recall": 0.702, "held": 0.6589}
+    },
+    "final_system_image_or_e5": {
+      "6863":  {"distractors": 0,     "retuned": 0.8832, "thresholds": "0.50/0.50", "precision": 0.909, "recall": 0.909, "held": 0.8832},
+      "9863":  {"distractors": 3000,  "retuned": 0.8636, "thresholds": "0.50/0.55", "precision": 0.894, "recall": 0.892, "held": 0.8597},
+      "13863": {"distractors": 7000,  "retuned": 0.8438, "thresholds": "0.50/0.60", "precision": 0.883, "recall": 0.872, "held": 0.8330},
+      "19863": {"distractors": 13000, "retuned": 0.8223, "thresholds": "0.55/0.60", "precision": 0.861, "recall": 0.859, "held": 0.7990},
+      "26863": {"distractors": 20000, "retuned": 0.8040, "thresholds": "0.55/0.65", "precision": 0.857, "recall": 0.836, "held": 0.7672},
+      "34250": {"distractors": 27387, "retuned": 0.7897, "thresholds": "0.55/0.65", "precision": 0.836, "recall": 0.836, "held": 0.7402}
+    },
+    "findings": [
+      "Five times the catalogue costs the photo model 0.0723 if you may re-tune, and 0.1281 if you may not - 9.2% against 16.3%. An earlier version of this file reported only the first number and called it graceful degradation.",
+      "Not being able to re-tune costs 0.0557 F1 at full scale, which is larger than the entire gain from fusing the two models (0.0560).",
+      "The best cut-off rises correctly as the catalogue grows: 0.40 -> 0.50 for the photo, 0.50/0.50 -> 0.55/0.65 for the fused system. That is exactly why holding it fixed costs so much.",
+      "Fusion does not make the system more robust to catalogue growth - held fixed it loses 0.1430 where the photo model loses 0.1281. It makes it start higher and stay higher: 0.7402 against 0.6589 at full scale."
+    ],
+    "command": "python scale_test.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --text-ckpt e5_arcface.pt"
   },
   "error_analysis": {
     "from_scratch_v3_ep20": {
@@ -168,18 +194,24 @@
       "key_finding": "Its remaining misses almost all have near-identical titles ('Nota live 100K' vs 'NOTA LIVE 100k'), so text solves exactly what the image model still gets wrong."
     },
     "final_fusion_image_plus_e5": {
-      "thresholds": "photo >= 0.50 OR title >= 0.55",
-      "false_positives": 2152, "missed_matches": 2924,
-      "blame": {"photo_fired": 686, "title_fired": 1741, "both": 275,
-                "note": "The TITLE is now the main source of false positives, a flip from the image-only analysis."},
-      "vs_image_only": "image alone at 0.40 gave 1,853 false positives and 6,777 misses. Fusion cuts misses by 57% for a 16% rise in false alarms - that trade is the entire +0.0956.",
-      "top_false_positives": "Byte-identical titles for different colourways. e.g. two listings both titled 'Koko syubbanul muslimin koko azzahir koko baju', one a grid of white shirts and one a grid of grey/black shirts, labelled as different products. Sellers copy-paste titles, so the text signal has nothing to separate them.",
-      "top_missed_matches": "Neither signal fires and both similarities are NEGATIVE. At least one is a verified ground-truth error: 'Kaos (AA) Azmi Askandar' (a women's T-shirt collection promo) and 'SCUBA PREMIUM ANTI AIR MASKER' (a man in a face mask) share a label_group. Only 1 of the 3 was opened and confirmed - do not generalise further than that.",
+      "thresholds": "photo >= 0.50 OR title >= 0.50",
+      "false_positives": 2667, "missed_matches": 2338,
+      "blame": {"photo_fired": 686, "title_fired": 2297, "both": 316,
+                "note": "The TITLE is now overwhelmingly the main source of false positives - 2,297 of 2,667 against the photo's 686. A complete flip from the image-only picture, and the direct consequence of sellers copy-pasting each other's titles."},
+      "vs_image_only": "image alone at 0.40 gave 1,853 false positives and 6,777 misses. Fusion cuts misses by 66% for a 44% rise in false alarms.",
+      "top_false_positives": "All three worst are BYTE-IDENTICAL titles for different products: two listings both titled 'Koko syubbanul muslimin koko azzahir koko baju' (white shirts vs grey/black shirts), two both titled 'Payung Magic 3D muncul motif jika basah bonus sarung payung', and two both titled 'Baju Koko Pria Gus Azmi Syubbanul Muslimin...'. The text signal has literally nothing to separate them.",
+      "top_missed_matches": "All three worst are NEGATIVE on both signals, and all three were opened and are pairs of visibly different products sharing a label_group: (1) 'Kaos (AA) Azmi Askandar' women's T-shirt promo vs 'SCUBA PREMIUM ANTI AIR MASKER' a man in a face mask; (2) 'MS GLOW' whitening skincare set vs 'BOGOTA SKINCARE Night cream' - different brands; (3) 'Nazilla Azalea Bordir' embroidered khimar vs 'Jilbab serut Kombinasi/Jokowi' plain ribbed hijabs. These are ground-truth errors, not model failures.",
       "interpretation": "The remaining errors are increasingly ones the labels themselves cannot support, rather than model failures.",
-      "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.50 --text-ckpt e5_arcface.pt --text-threshold 0.55"
+      "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.50 --text-ckpt e5_arcface.pt --text-threshold 0.50 --n 3"
     },
     "identical_image_different_label": {"val_listings": 3, "dataset_listings": 130,
-      "note": "0.04% of val, 0.4% of dataset. Rare, but tops the false-positive list for BOTH models because identical files score exactly 1.000 - the most confident mistakes are the unfixable ones."},
-    "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.40"
-  }
+      "note": "0.04% of val, 0.4% of dataset. Rare, but tops the false-positive list for BOTH image models because identical files score exactly 1.000 - the most confident mistakes are the unfixable ones.",
+      "command": "verified directly from train.csv: rows sharing an image filename across different label_groups"},
+    "command": "python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.40 --n 3"
+  },
+  "known_limitations": [
+    "Thresholds and the image model's epoch are both chosen on the validation set, so the true unseen number sits below every figure reported here. The 'held' column of catalogue_scaling bounds that cost honestly, but a third untouched split is what would settle it, and this project does not have one.",
+    "The ArcFace theta+m > pi guard in model.py was added AFTER the runs reported here. It affects training only, fires rarely, and the reported numbers come from the published checkpoints rather than from retraining.",
+    "The fused system is scored with the photo model at 224px and the title model at max_len 48; neither was re-tuned after the other changed."
+  ]
 }

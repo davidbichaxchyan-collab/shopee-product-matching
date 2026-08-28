@@ -12,7 +12,7 @@ brief asks to be presented.
 Two kinds of mistake, and they have opposite causes:
 
   FALSE POSITIVE   two DIFFERENT products the model called the same.
-                   Usually: same brand, same packaging style, same studio背景 --
+                   Usually: same brand, same packaging style, same studio backdrop --
                    the photo genuinely looks alike and only the text separates them.
 
   FALSE NEGATIVE   two listings of the SAME product the model missed.
@@ -35,7 +35,7 @@ from torch.utils.data import DataLoader
 
 from split import load_train, split_by_group, TRAIN_IMAGES
 from dataset import ShopeeImages
-from metrics import true_matches, f1_components
+from metrics import true_matches
 from model import load_encoder, get_device
 
 FIGDIR = "figures"
@@ -69,17 +69,30 @@ def wrap(s, n=46):
 
 
 def save_pair(a, b, sim, kind, path, title_a, title_b, subtitle=None):
-    fig, axes = plt.subplots(1, 2, figsize=(9, 5.2))
+    """Two listings side by side, captioned, ready to drop on a slide.
+
+    The heading, the per-signal scores and the two titles are laid out in bands
+    that cannot overlap: tight_layout is given an explicit rect that stops below
+    the text, and every string is anchored from its top. An earlier version let
+    matplotlib place the subtitle at a fixed figure coordinate, and it landed on
+    top of the heading in every figure that had one.
+    """
+    has_sub = bool(subtitle)
+    fig, axes = plt.subplots(1, 2, figsize=(9, 5.8))
     for ax, f, t in zip(axes, (a, b), (title_a, title_b)):
         ax.imshow(Image.open(os.path.join(TRAIN_IMAGES, f)).convert("RGB"))
         ax.set_title(wrap(t), fontsize=8)
         ax.axis("off")
-    head = kind if subtitle else "%s   -   model similarity %.3f" % (kind, sim)
-    fig.suptitle(head, fontsize=11, weight="bold")
-    if subtitle:
-        fig.text(0.5, 0.945, subtitle, ha="center", fontsize=9, color="#444")
-    fig.tight_layout(rect=(0, 0, 1, 0.94 if subtitle else 1.0))
-    fig.savefig(path, dpi=110, bbox_inches="tight")
+
+    head = kind if has_sub else "%s   -   model similarity %.3f" % (kind, sim)
+    fig.suptitle(head, fontsize=12, weight="bold", y=0.985, va="top")
+    if has_sub:
+        fig.text(0.5, 0.925, subtitle, ha="center", va="top",
+                 fontsize=9.5, color="#444")
+
+    # Leave the top band free for the text above; the images get everything below.
+    fig.tight_layout(rect=(0, 0, 1, 0.88 if has_sub else 0.94))
+    fig.savefig(path, dpi=110)
     plt.close(fig)
 
 
@@ -109,7 +122,7 @@ def main():
     groups = val["label_group"].values
     truth = true_matches(val)
 
-    ck = torch.load(args.ckpt, map_location="cpu")
+    ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     enc = load_encoder(ck, device)
     E = embed(enc, val, device, ck["img_size"])
     print("embedded %d listings from %s\n" % (len(pids), os.path.basename(args.ckpt)))

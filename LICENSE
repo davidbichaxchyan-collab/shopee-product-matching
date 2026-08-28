@@ -1,0 +1,39 @@
+MIT License
+
+Copyright (c) 2026 Davit Bichakhchyan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+-------------------------------------------------------------------------------
+THE DATASET IS NOT COVERED BY THIS LICENCE
+
+This licence covers the code in this repository only.
+
+The Shopee - Price Match Guarantee dataset is published by Shopee through
+Kaggle and is subject to that competition's own rules, which you accept on the
+competition page before downloading:
+
+    https://www.kaggle.com/c/shopee-product-matching/rules
+
+No dataset image, title or CSV is included in this repository, and .gitignore
+is set up to keep it that way. Download it yourself from the competition page.
+
+The trained model weights published with this repository's releases are derived
+from that dataset and are shared for reproducing the results reported here.

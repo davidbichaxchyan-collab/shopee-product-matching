@@ -125,7 +125,7 @@ def main():
         if path is None:
             print("--resume given but no checkpoint for '%s' -- starting fresh" % run_name)
         else:
-            ck = torch.load(path, map_location="cpu")
+            ck = torch.load(path, map_location="cpu", weights_only=False)
             encoder.load_state_dict(ck["encoder"])
             if "head" in ck:
                 head.load_state_dict(ck["head"])
