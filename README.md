@@ -404,13 +404,39 @@ python evaluate.py --all
 python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep15.pt
 ```
 
-**Predict on one new item:**
+**Predict on one new item** — both models, at the tuned cut-offs:
 ```bash
-python predict.py --image path/to/photo.jpg --title "Lion Star Hugo 103 Toples Round Jar"
+python predict.py --image path/to/photo.jpg --title "BOLDe Super Cook Less Sugar"
 ```
 
-The first `predict.py` run embeds the catalogue once and caches it; later runs answer in about a
-second.
+```
+searching 6863 listings
+  photo : 31cd5982e9189af7ee1b56eb244a3ea3.jpg
+  title : BOLDe Super Cook Less Sugar
+========================================================================
+
+  BY PHOTO  (confident above 0.50)
+    1. 0.814  BOLDE SUPER COOK LESS SUGAR
+
+  BY TITLE  (confident above 0.55)
+    1. 1.000  Bolde Super Cook Less Sugar
+    2. 1.000  BOLDE SUPER COOK LESS SUGAR
+
+------------------------------------------------------------------------
+  RESULT: 2 matching listing(s).
+          1 confirmed by BOTH photo and title.
+    [photo+title ] BOLDE SUPER COOK LESS SUGAR
+    [title       ] Bolde Super Cook Less Sugar
+------------------------------------------------------------------------
+```
+
+That product has exactly three listings, so both true matches were found with nothing spurious —
+and the complementarity is visible: the photo found one, the title found two, the union got both.
+
+Either argument works alone. The first run embeds the catalogue once (about a minute) and caches
+it; after that a query takes **4–8 seconds**, nearly all of which is loading the model weights.
+The preprocessing is read out of the checkpoints themselves — `max_len`, lowercasing and the
+`"query: "` prefix — so inference cannot drift from how the models were trained.
 
 ---
 

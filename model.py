@@ -240,6 +240,75 @@ class PlainHead(nn.Module):
         return self.fc(emb)
 
 
+class TextEncoder(nn.Module):
+    """Title -> L2-normalised embedding, mirroring the image encoder's shape.
+
+        title -> tokens -> transformer -> mean pool -> fc -> batchnorm -> L2 norm
+
+    Mean pooling rather than the [CLS] token because that is how e5 was trained.
+    The token embedding table is frozen during training: it is 96M of e5-small's
+    118M parameters, a 250,000-word lookup of which these titles touch a sliver.
+    """
+
+    def __init__(self, model_name="intfloat/multilingual-e5-small",
+                 emb_dim=384, freeze_embeddings=True):
+        super().__init__()
+        from transformers import AutoModel
+        self.bert = AutoModel.from_pretrained(model_name)
+        if freeze_embeddings:
+            for p in self.bert.embeddings.word_embeddings.parameters():
+                p.requires_grad = False
+        self.fc = nn.Linear(self.bert.config.hidden_size, emb_dim, bias=False)
+        self.bn = nn.BatchNorm1d(emb_dim)
+        self.backbone_name = model_name
+        self.emb_dim = emb_dim
+
+    def forward(self, ids, mask):
+        h = self.bert(input_ids=ids, attention_mask=mask).last_hidden_state
+        m = mask.unsqueeze(-1).float()
+        pooled = (h * m).sum(1) / m.sum(1).clamp(min=1e-9)
+        return F.normalize(self.bn(self.fc(pooled)), p=2, dim=1)
+
+
+def load_text_encoder(ckpt_path, device=None):
+    """Rebuild the fine-tuned title encoder, plus the preprocessing it was trained with.
+
+    Returns (encoder, tokenizer, cfg). cfg carries max_len / lowercase / prefix from
+    the checkpoint rather than from constants here, so inference cannot silently
+    drift away from how the model was trained.
+    """
+    from transformers import AutoTokenizer
+
+    ck = torch.load(ckpt_path, map_location="cpu")
+    name = ck.get("model", "intfloat/multilingual-e5-small")
+    enc = TextEncoder(name, emb_dim=ck.get("emb_dim", 384))
+    enc.load_state_dict(ck["encoder"])
+    enc.eval()
+    cfg = {"max_len": ck.get("max_len", 48),
+           "lowercase": ck.get("lowercase", True),
+           "prefix": ck.get("prefix", "query: "),
+           "epoch": ck.get("epoch"), "val_f1": ck.get("val_f1")}
+    return (enc.to(device) if device is not None else enc,
+            AutoTokenizer.from_pretrained(name), cfg)
+
+
+def encode_titles(enc, tok, titles, cfg, device, batch=128):
+    """Titles -> L2-normalised rows, using the checkpoint's own preprocessing."""
+    import numpy as np
+
+    text = [(cfg["prefix"] + (t.lower() if cfg["lowercase"] else t)) for t in titles]
+    out = []
+    enc.eval()
+    with torch.no_grad():
+        for s in range(0, len(text), batch):
+            b = tok(text[s:s + batch], padding=True, truncation=True,
+                    max_length=cfg["max_len"], return_tensors="pt")
+            v = enc(b["input_ids"].to(device), b["attention_mask"].to(device))
+            out.append(v.cpu().numpy())
+    E = np.vstack(out).astype("float32")
+    return E / (np.linalg.norm(E, axis=1, keepdims=True) + 1e-9)
+
+
 def margin_schedule(epoch, warmup, ramp, target_m):
     """How hard to make it, this epoch.
 
