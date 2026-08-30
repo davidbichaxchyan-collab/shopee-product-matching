@@ -1,7 +1,7 @@
 """
 error_analysis.py  --  find the cases the model got WRONG, and show them.
 
-    python error_analysis.py --ckpt C:\\ml\\shopee-runs\\v3_ep20.pt
+    python error_analysis.py --ckpt C:\\ml\\shopee-runs\\effb0_224_ep13.pt
 
 WHY THIS FILE EXISTS
 --------------------
@@ -98,14 +98,25 @@ def save_pair(a, b, sim, kind, path, title_a, title_b, subtitle=None):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--ckpt", default=r"C:\ml\shopee-runs\v3_ep20.pt")
-    p.add_argument("--threshold", type=float, default=0.55)
-    p.add_argument("--n", type=int, default=5)
+    p.add_argument("--ckpt", default=r"C:\ml\shopee-runs\effb0_224_ep13.pt")
+    p.add_argument("--threshold", type=float, default=None,
+                   help="image cut-off. Default 0.40 alone (the image model's best), "
+                        "or 0.50 with --text-ckpt (the shipped fusion).")
+    p.add_argument("--n", type=int, default=3,
+                   help="how many of each mistake to save. 3 is what the README "
+                        "discusses and what figures/ holds, so the default "
+                        "regenerates exactly the committed set.")
     p.add_argument("--text-ckpt", default=None,
                    help="analyse the FUSION instead: a pair counts as matched if the "
                         "photo OR the title is confident")
-    p.add_argument("--text-threshold", type=float, default=0.55)
+    p.add_argument("--text-threshold", type=float, default=0.50)
     args = p.parse_args()
+
+    # The right image cut-off depends on whether the title signal is in play:
+    # 0.40 is where the image model alone peaks, 0.50 is the shipped fusion.
+    # Resolving it here means neither documented command needs a flag.
+    if args.threshold is None:
+        args.threshold = 0.50 if args.text_ckpt else 0.40
 
     os.makedirs(FIGDIR, exist_ok=True)
     device = get_device()

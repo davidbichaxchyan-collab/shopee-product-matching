@@ -251,9 +251,18 @@ def main():
     # moved once the fence was taken away -- the "image AND text" rule by +0.029
     # and the four-signal union by +0.009. A boundary optimum is not an optimum,
     # it just means the search stopped there. edge_warning() re-checks every run.
+    #
+    # SECOND WIDENING: the four-signal rule then put the two TF-IDF cut-offs on the
+    # new top edge (0.70 and 0.80), so the word and char grids now run to 0.95. A
+    # TF-IDF cut-off pinned near 1.0 inside a union is the search switching that
+    # signal OFF -- it demands near-identical text, which e5 already catches. The
+    # grids are extended far enough that this is a bracketed result rather than a
+    # boundary artefact.
     GI = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]
-    GW = [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]
-    GC = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80]
+    GW = [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70,
+          0.75, 0.80, 0.85, 0.90, 0.95]
+    GC = [0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80,
+          0.85, 0.90, 0.95]
     GT = [0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75]
 
     T = truth_matrix(groups)

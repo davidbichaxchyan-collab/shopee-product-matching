@@ -56,8 +56,9 @@ products in BOTH : 0   (clean)
 
 ![dataset shape](figures/01_data_shape.png)
 
-Two thirds of products have only **two** listings. That fact drives everything below — it is
-why the floor is as high as 0.46, and why a from-scratch model cannot get far.
+Nearly two thirds of products — 6,979 of 11,014, or 63% — have only **two** listings.
+That fact drives everything below: it is why the floor is as high as 0.46, and why a
+from-scratch model cannot get far.
 
 ---
 
@@ -149,18 +150,19 @@ Adding it to the fusion:
 
 | combination | F1 | thresholds searched |
 |---|---|---|
-| image + word + char | 0.8588 | 1,859 |
-| image + word + char + **e5** | 0.8833 | 20,449 |
+| image + word + char | 0.8588 | 3,168 |
+| image + word + char + **e5** | 0.8833 | 34,848 |
 | **image + e5 only** | **0.8832** | 121 |
 
-**Keeping TF-IDF is worth +0.0001 — nothing.** It is not that TF-IDF hurts; it is that the
+**Keeping TF-IDF is worth +0.0002 — nothing.** (The table rounds to four places; the
+gap is smaller than that rounding.) It is not that TF-IDF hurts; it is that the
 fine-tuned text model has absorbed everything TF-IDF was contributing, so the extra signal finds
 no matches the other two miss. The joint search says as much on its own: it pushes the TF-IDF
-cut-offs out to 0.70 and 0.80, which is the search switching them off.
+cut-offs out to 0.75 and 0.80, which is the search switching them off.
 
-And the 0.0001 is not even a real lead. The four-signal rule searched **169 times more
-threshold combinations** than the two-signal one on the same 6,863 listings. Winning by 0.0001
-after 20,449 attempts is what overfitting a validation set looks like, not a better system. So
+And the 0.0002 is not even a real lead. The four-signal rule searched **288 times more
+threshold combinations** than the two-signal one on the same 6,863 listings. Winning by 0.0002
+after 34,848 attempts is what overfitting a validation set looks like, not a better system. So
 the final system is **two models, not three signals** — the simpler one, chosen on the evidence
 rather than despite it.
 
@@ -168,19 +170,31 @@ That is worth stating plainly: **TF-IDF was the right thing to build first and t
 to retire.** For most of this project it was the strongest signal and every other number was
 quoted against it.
 
-Two details from the fine-tuning run worth keeping:
+Two details from the fine-tuning worth keeping:
 
-- **Epoch 1 reached 99.18% training accuracy with loss 0.04** — it memorised all 8,811 products in
-  one pass, and validation F1 then got *worse* over epochs 2–4. The same lesson as image run 1,
-  at a much higher score.
-- **The margin is what earned the gain.** With `m=0` it sat at 0.79–0.81; as the margin ramped to
-  0.5 it rose to 0.8215. ArcFace's angular margin is worth about **+0.03** here. It converged at
-  epoch 9; the remaining 19 epochs moved nothing.
+- **The margin is what earned the gain.** While `m=0` the score sat at **0.79–0.81**; as the margin
+  ramped to 0.5 it rose past 0.82. ArcFace's angular margin is worth about **+0.03** here, and both
+  runs agree on that. Both also converge at **epoch 9** — the remaining 19 epochs moved nothing.
+- **The two runs disagree about epoch 1, and that is worth knowing.** The original run hit 99.18%
+  training accuracy with loss 0.04 in a single pass, then got *worse* on validation over epochs
+  2–4 — the same lesson as image run 1. The committed re-run instead starts at 13.72% and loss
+  7.76 and climbs. Same code, same data, different seed: how fast the ArcFace head collapses onto
+  the training classes is not stable run to run. What *is* stable is where validation ends up, and
+  that the head's accuracy says nothing useful about it — which was the point either way.
 
-> The checkpoint records `val_f1 = 0.8216`, measured on the Colab threshold grid, which had no
-> 0.45 step. Re-scored locally on the finer grid the same weights give **0.8272**. Same model,
-> same split — a coarser grid simply missed the optimum by 0.005. The notebook's grid now
-> includes 0.45.
+> **The published checkpoint** records `val_f1 = 0.8216`, measured on the Colab threshold grid,
+> which had no 0.45 step. Re-scored locally on the finer grid the same weights give **0.8272** —
+> same model, same split; a coarser grid simply missed the optimum by 0.005. The notebook's grid
+> now includes 0.45.
+>
+> **The outputs committed in the notebook are from a later re-run**, kept so the notebook shows a
+> clean top-to-bottom execution. Training is stochastic and that run landed elsewhere: best epoch
+> **9**, scoring **0.8305**. It is a marginally better model — but every number in this README,
+> including the 0.8832 headline, was measured against the **epoch-19 checkpoint published in the
+> release**, and that is the one `predict.py` loads. Swapping in the new weights would mean
+> re-measuring the fusion, the error analysis and the catalogue-scaling table to gain 0.003 on a
+> single signal. The published checkpoint stays; the notebook simply shows that the recipe
+> reproduces.
 
 ### What each decision was actually worth
 
@@ -289,7 +303,7 @@ catalogue size, which assumes you get to look at the answers again each time the
 *Held* keeps the cut-off where the small catalogue put it — the only thing you can actually do,
 because a growing catalogue does not arrive with labels.
 
-The gap is not small. Five times the catalogue costs the photo model **0.0723 if you may re-tune
+The gap is not small. Five times the catalogue costs the photo model **0.0724 if you may re-tune
 and 0.1281 if you may not** — 9.2% against 16.3%. An earlier version of this README quoted only
 the first number and called it graceful degradation. Not being able to re-tune costs **0.0557 F1
 at full scale**, which is larger than the entire gain from fusing the two models.
@@ -477,9 +491,14 @@ published rather than assumed. Both are attached to the
 
 | file | size | needed by | where to put it |
 |---|---|---|---|
-| `effb0_224_ep13.pt` | 160 MB | `evaluate.py`, `fusion.py`, `scale_test.py`, `predict.py`, `error_analysis.py` | anywhere — pass `--ckpt` / `--image-ckpt` |
+| `effb0_224_ep13.pt` | 105 MB | `evaluate.py`, `fusion.py`, `scale_test.py`, `predict.py`, `error_analysis.py` | anywhere — pass `--ckpt` / `--image-ckpt` |
 | `e5_arcface.pt` | 450 MB | `predict.py`, `scale_test.py --text-ckpt`, `error_analysis.py --text-ckpt` | the repository folder, or pass `--text-ckpt` |
 | `e5_val_embeddings.npy` + `e5_val_pids.txt` | 10 MB | `fusion.py` | the repository folder |
+
+Both checkpoints store their weights on **CPU**, so they load on any machine — CUDA, CPU-only,
+or DirectML — without the AMD stack installed. (An earlier upload of the image model had its
+tensors saved on the DirectML device and could not be opened without `torch-directml`; the
+weights are unchanged, only where they were saved from.)
 
 Every script takes a path argument, so nothing has to be edited. The defaults point at
 `C:\ml\shopee-runs\` because that is where they were trained; override them:
@@ -533,9 +552,13 @@ python fusion.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --verify
 python scale_test.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --text-ckpt e5_arcface.pt
 ```
 
-**See what it got wrong:**
+**See what it got wrong** — the image model alone, then the final system. The cut-offs default
+to the tuned ones (0.40 alone, 0.50/0.50 with a title model), so neither needs a flag:
 ```bash
-python error_analysis.py --ckpt C:/ml/shopee-runs/effb0_224_ep13.pt --threshold 0.50 --text-ckpt e5_arcface.pt --text-threshold 0.50
+python error_analysis.py
+```
+```bash
+python error_analysis.py --text-ckpt e5_arcface.pt
 ```
 
 **Predict on one new item** — both models, at the tuned cut-offs:

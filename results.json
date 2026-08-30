@@ -124,9 +124,9 @@
                                   "note": "Beats the image model alone but loses to the text model alone and sits 0.074 below the union. To keep any recall the search has to loosen every cut-off, which costs precision too. Two signals that fail on different listings want OR, not AND. NOTE: on the earlier narrow grid this rule scored 0.7674 and the README claimed it was 'worse than either signal alone'. That claim was a grid artefact and has been corrected."}
     },
     "with_finetuned_e5": {
-      "image_word_char_e5": {"f1": 0.8833, "thresholds": "0.50 / 0.70 / 0.80 / 0.50", "precision": 0.909, "recall": 0.910, "avg_predicted": 6.1, "combinations_searched": 20449},
+      "image_word_char_e5": {"f1": 0.8833, "thresholds": "0.50 / 0.75 / 0.80 / 0.50", "precision": 0.909, "recall": 0.910, "avg_predicted": 6.1, "combinations_searched": 34848},
       "image_e5_only":      {"f1": 0.8832, "thresholds": "img 0.50 / e5 0.50", "precision": 0.909, "recall": 0.909, "avg_predicted": 6.1, "combinations_searched": 121},
-      "KEY_FINDING": "Keeping TF-IDF alongside the fine-tuned text model is worth +0.0001 - nothing. The joint search pushes the TF-IDF cut-offs out to 0.70 and 0.80, which is the search switching them off. And the 0.0001 is not a real lead: the four-signal rule searched 169x more threshold combinations on the same 6,863 listings, so winning by 0.0001 is validation-set overfitting, not a better system. The final system is two models, not three signals.",
+      "KEY_FINDING": "Keeping TF-IDF alongside the fine-tuned text model is worth +0.0002 - nothing. The joint search pushes the TF-IDF cut-offs out to 0.75 and 0.80, which is the search switching them off. And the 0.0002 is not a real lead: the four-signal rule searched 288x more threshold combinations on the same 6,863 listings, so winning by 0.0002 is validation-set overfitting, not a better system. The final system is two models, not three signals.",
       "note_correction": "On the earlier narrow grid this comparison read 0.8735 vs 0.8826 and the README concluded that keeping TF-IDF COST 0.0091. That was a grid artefact. The honest conclusion is that TF-IDF adds nothing measurable, and the two-model system is preferred for being simpler, not for scoring higher."
     },
     "best": {"rule": "image + fine-tuned e5", "f1": 0.8832,
@@ -173,7 +173,7 @@
       "34250": {"distractors": 27387, "retuned": 0.7897, "thresholds": "0.55/0.65", "precision": 0.836, "recall": 0.836, "held": 0.7402}
     },
     "findings": [
-      "Five times the catalogue costs the photo model 0.0723 if you may re-tune, and 0.1281 if you may not - 9.2% against 16.3%. An earlier version of this file reported only the first number and called it graceful degradation.",
+      "Five times the catalogue costs the photo model 0.0724 if you may re-tune, and 0.1281 if you may not - 9.2% against 16.3%. An earlier version of this file reported only the first number and called it graceful degradation.",
       "Not being able to re-tune costs 0.0557 F1 at full scale, which is larger than the entire gain from fusing the two models (0.0560).",
       "The best cut-off rises correctly as the catalogue grows: 0.40 -> 0.50 for the photo, 0.50/0.50 -> 0.55/0.65 for the fused system. That is exactly why holding it fixed costs so much.",
       "Fusion does not make the system more robust to catalogue growth - held fixed it loses 0.1430 where the photo model loses 0.1281. It makes it start higher and stay higher: 0.7402 against 0.6589 at full scale."
