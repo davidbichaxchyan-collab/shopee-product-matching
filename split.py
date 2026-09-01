@@ -29,8 +29,14 @@ from collections import Counter, defaultdict
 
 import pandas as pd
 
-# Code lives in OneDrive; images do not. 34k files syncing is a bad time.
-DATA_DIR = r"C:\ml\datasets\shopee-product-matching"
+# Keep the large Kaggle dataset outside Git. Point to it without editing code:
+#
+#   macOS/Linux: export SHOPEE_DATA_DIR=/path/to/shopee-product-matching
+#   PowerShell:  $env:SHOPEE_DATA_DIR='C:\path\to\shopee-product-matching'
+#
+# A repo-local data/ directory is the portable fallback and is ignored by Git.
+DATA_DIR = os.path.abspath(os.environ.get(
+    "SHOPEE_DATA_DIR", os.path.join(os.path.dirname(__file__), "data")))
 TRAIN_CSV = os.path.join(DATA_DIR, "train.csv")
 TRAIN_IMAGES = os.path.join(DATA_DIR, "train_images")
 
@@ -49,7 +55,8 @@ def load_train(csv_path=TRAIN_CSV):
             "Download it from the competition page (requires a Kaggle login "
             "and accepting the rules):\n"
             "  https://www.kaggle.com/c/shopee-product-matching/data\n"
-            "and unzip it into %s" % (csv_path, DATA_DIR))
+            "and unzip it into %s, or set the SHOPEE_DATA_DIR environment "
+            "variable to its location." % (csv_path, DATA_DIR))
 
     df = pd.read_csv(csv_path)
     expected = {"posting_id", "image", "title", "label_group"}

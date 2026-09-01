@@ -4,6 +4,7 @@ test.csv
 sample_submission.csv
 train_images/
 test_images/
+data/
 *.zip
 
 # ---- model checkpoints (hundreds of MB)

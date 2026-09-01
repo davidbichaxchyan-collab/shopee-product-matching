@@ -1,14 +1,8 @@
-# Python 3.10 (conda env: pytorch_env)
-#
-# NOTE ON THE GPU: this project trains on an AMD Radeon RX 6600 XT through
-# DirectML, which needs the CPU build of torch plus the torch-directml plugin.
-# On an NVIDIA machine, install the normal CUDA build of torch instead and drop
-# torch-directml -- everything else is unchanged and model.py falls back cleanly.
+# Python 3.10. This base file is portable across CPU, CUDA and macOS installs.
+# Windows/AMD DirectML users should install requirements-directml.txt instead.
 
 torch==2.3.1
 torchvision==0.18.1
-torch-directml==0.2.4.dev240815
-
 # The title model. transformers 5.x requires torch>=2.5 and SILENTLY disables
 # PyTorch on 2.3.1 -- it imports fine and then cannot load any model. Pin below 5.
 transformers==4.46.3

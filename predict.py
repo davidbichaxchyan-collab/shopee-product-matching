@@ -15,12 +15,12 @@ The final system from fusion.py: a fine-tuned EfficientNet-B0 on the photo and a
 fine-tuned e5-small on the title, unioned at the jointly-tuned cut-offs.
 
     photo alone   F1 0.7870
-    title alone   F1 0.8263
-    both          F1 0.8826    <- precision 0.927, recall 0.892
+    title alone   F1 0.8272
+    both          F1 0.8832    <- precision 0.909, recall 0.909
 
 A listing is returned if EITHER signal is confident. Union rather than intersection
-because the two fail on different listings: requiring both agree scores 0.7674,
-worse than either on its own.
+because the two fail on different listings: requiring both agree scores 0.8094,
+which loses to the title model alone and sits 0.0738 below the union.
 
 ANSWERING IN SECONDS
 --------------------
@@ -28,7 +28,8 @@ Matching means comparing against a catalogue, and embedding it takes about a min
 So the catalogue is embedded ONCE and cached; later runs load the cache and answer
 in about a second.
 
-    python predict.py --build-index        # after training new models
+    python predict.py --build-index --catalogue val   # reproduce reported validation demo
+    python predict.py --build-index --catalogue full  # search all 34,250 listings
 """
 
 import argparse
@@ -45,8 +46,8 @@ INDEX_PATH = os.path.join("index", "catalogue.npz")
 
 # Defaults only -- override with --image-ckpt / --text-ckpt. Both files are large
 # and live outside the repository; see "Getting the trained models" in the README.
-IMAGE_CKPT = r"C:\ml\shopee-runs\effb0_224_ep13.pt"
-TEXT_CKPT = "e5_arcface.pt"
+IMAGE_CKPT = os.environ.get("SHOPEE_IMAGE_CKPT", "effb0_224_ep13.pt")
+TEXT_CKPT = os.environ.get("SHOPEE_TEXT_CKPT", "e5_arcface.pt")
 
 # The image/e5 pair searched jointly in fusion.py. Tuning each signal on its own
 # instead scores lower -- a union only ever ADDS matches, so its parts must be
@@ -58,14 +59,31 @@ TEXT_THRESHOLD = 0.50
 # ------------------------------------------------------------------- catalogue
 
 
-def build_index(image_ckpt=IMAGE_CKPT, text_ckpt=TEXT_CKPT, out=INDEX_PATH, batch=64):
-    """Embed every catalogue listing once, with both models, and cache it."""
+def select_catalogue(df, catalogue):
+    """Return the rows to index.
+
+    ``val`` preserves the exact 6,863-listing evaluation catalogue behind the
+    reported 0.8832 F1. ``full`` is the real-world search mode and indexes all
+    34,250 labelled listings. The same thresholds can be used in both modes, but
+    README.md reports the measured full-catalogue degradation explicitly.
+    """
+    if catalogue == "val":
+        return split_by_group(df, val_fraction=0.2)[1]
+    if catalogue == "full":
+        return df.reset_index(drop=True)
+    raise ValueError("catalogue must be 'val' or 'full', got %r" % catalogue)
+
+
+def build_index(image_ckpt=IMAGE_CKPT, text_ckpt=TEXT_CKPT, out=INDEX_PATH,
+                batch=64, catalogue="val"):
+    """Embed the selected catalogue once, with both models, and cache it."""
     from torch.utils.data import DataLoader
 
     device = get_device()
     df = load_train()
-    _, cat = split_by_group(df, val_fraction=0.2)     # held-out half = unseen products
+    cat = select_catalogue(df, catalogue)
     titles = cat["title"].astype(str).tolist()
+    print("catalogue: %s (%d listings)" % (catalogue, len(cat)))
 
     img_emb = txt_emb = None
 
@@ -112,6 +130,7 @@ def build_index(image_ckpt=IMAGE_CKPT, text_ckpt=TEXT_CKPT, out=INDEX_PATH, batc
         # Recorded so a stale cache can be detected instead of silently answering
         # with embeddings from a model that is no longer the one being used.
         image_ckpt=os.path.basename(image_ckpt), text_ckpt=os.path.basename(text_ckpt),
+        catalogue=catalogue,
         img_size=img_size,
     )
     print("cached -> %s  (%d listings)" % (out, len(cat)))
@@ -127,10 +146,12 @@ def load_index(path=INDEX_PATH):
     idx["has_txt"] = idx["txt"].size > 0
     idx["image_ckpt"] = str(z["image_ckpt"]) if "image_ckpt" in z.files else ""
     idx["text_ckpt"] = str(z["text_ckpt"]) if "text_ckpt" in z.files else ""
+    # Caches made before catalogue selection existed were validation-only.
+    idx["catalogue"] = str(z["catalogue"]) if "catalogue" in z.files else "val"
     return idx
 
 
-def index_is_stale(index, image_ckpt, text_ckpt):
+def index_is_stale(index, image_ckpt, text_ckpt, catalogue):
     """Was this cache built by the checkpoints we are about to search with?
 
     The embeddings in the cache come from one specific pair of models. Querying
@@ -138,9 +159,11 @@ def index_is_stale(index, image_ckpt, text_ckpt):
     returns confident nonsense, so the names are recorded at build time and
     checked here rather than assumed.
     """
-    want = [(index.get("image_ckpt", ""), os.path.basename(image_ckpt), "image"),
-            (index.get("text_ckpt", ""), os.path.basename(text_ckpt), "text")]
-    return [w for stored, w_name, w in want if stored and stored != w_name]
+    want = [(index.get("image_ckpt", ""), os.path.basename(image_ckpt), "image model"),
+            (index.get("text_ckpt", ""), os.path.basename(text_ckpt), "text model"),
+            (index.get("catalogue", "val"), catalogue, "catalogue split")]
+    return [what for stored, requested, what in want
+            if stored and stored != requested]
 
 
 # ------------------------------------------------------------------- searching
@@ -216,12 +239,15 @@ def main():
     p.add_argument("--text-ckpt", default=TEXT_CKPT, help="fine-tuned title model")
     p.add_argument("--img-threshold", type=float, default=IMAGE_THRESHOLD)
     p.add_argument("--txt-threshold", type=float, default=TEXT_THRESHOLD)
+    p.add_argument("--catalogue", choices=("val", "full"), default="val",
+                   help="val reproduces the 6,863-listing reported result; full "
+                        "indexes all 34,250 listings")
     p.add_argument("--build-index", action="store_true",
                    help="re-embed the catalogue (do this after training new models)")
     args = p.parse_args()
 
     if args.build_index:
-        build_index(args.image_ckpt, args.text_ckpt)
+        build_index(args.image_ckpt, args.text_ckpt, catalogue=args.catalogue)
         if not (args.image or args.title):
             return
 
@@ -231,20 +257,23 @@ def main():
     index = load_index()
     if index is None:
         print("no catalogue cache yet -- building it once (a few minutes)\n")
-        build_index(args.image_ckpt, args.text_ckpt)
+        build_index(args.image_ckpt, args.text_ckpt, catalogue=args.catalogue)
         index = load_index()
     else:
-        stale = index_is_stale(index, args.image_ckpt, args.text_ckpt)
+        stale = index_is_stale(index, args.image_ckpt, args.text_ckpt, args.catalogue)
         if stale:
-            print("catalogue cache was built with a different %s model -- rebuilding\n"
-                  % " and ".join(stale))
-            build_index(args.image_ckpt, args.text_ckpt)
+            print("catalogue cache is stale (%s) -- rebuilding\n"
+                  % ", ".join(stale))
+            build_index(args.image_ckpt, args.text_ckpt, catalogue=args.catalogue)
             index = load_index()
 
     device = get_device(verbose=False)
 
     print("\n" + "=" * 72)
     print("searching %d listings" % len(index["title"]))
+    print("  catalogue: %s%s" % (
+        index["catalogue"],
+        " (held-out validation)" if index["catalogue"] == "val" else " (full dataset)"))
     if args.image:
         print("  photo : %s" % os.path.basename(args.image))
     if args.title:

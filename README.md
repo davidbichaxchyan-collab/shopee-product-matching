@@ -81,6 +81,12 @@ from-scratch model cannot get far.
 | image + TF-IDF | 0.8588 | best before the text model was fine-tuned |
 | **image + fine-tuned e5** | **0.8832** | **final system** — precision 0.909, recall 0.909 |
 
+> **Canonical reporting numbers:** use the published epoch-19 text checkpoint for every README,
+> report and presentation claim: text F1 **0.8272** and final image+e5 F1 **0.8832** (precision
+> **0.909**, recall **0.909**). `colab_finetune_text.ipynb` contains outputs from a later stochastic
+> reproducibility run that reached 0.8305; those weights were not used to compute the published
+> fusion result and must not be mixed with it.
+
 All measured on the same split, seed 0. Every number is stored in
 [`results.json`](results.json) with the command that reproduces it.
 
@@ -471,17 +477,31 @@ because **overfitting is the binding constraint**, not capacity — run 3 proved
 
 ## Running it
 
-Requires Python 3.10 and the packages in [`requirements.txt`](requirements.txt). The GPU path
-uses DirectML for AMD cards; on NVIDIA, install the CUDA build of torch instead and drop
-`torch-directml` — everything else is unchanged.
+Requires Python 3.10. The base [`requirements.txt`](requirements.txt) is portable across CPU,
+CUDA and macOS. Windows users training on an AMD GPU through DirectML should use the separate
+[`requirements-directml.txt`](requirements-directml.txt).
 
 ```bash
 pip install -r requirements.txt
 ```
 
+Windows + AMD DirectML:
+
+```bash
+pip install -r requirements-directml.txt
+```
+
 Download the dataset from the
-[competition page](https://www.kaggle.com/c/shopee-product-matching/data) and unzip it, then set
-`DATA_DIR` at the top of [`split.py`](split.py) to point at it.
+[competition page](https://www.kaggle.com/c/shopee-product-matching/data) and unzip it. Either put
+it in the repository's ignored `data/` directory or set `SHOPEE_DATA_DIR` without editing code:
+
+```bash
+export SHOPEE_DATA_DIR=/path/to/shopee-product-matching   # macOS/Linux
+```
+
+```powershell
+$env:SHOPEE_DATA_DIR='C:\path\to\shopee-product-matching'  # Windows PowerShell
+```
 
 ### Getting the trained models
 
@@ -500,8 +520,8 @@ or DirectML — without the AMD stack installed. (An earlier upload of the image
 tensors saved on the DirectML device and could not be opened without `torch-directml`; the
 weights are unchanged, only where they were saved from.)
 
-Every script takes a path argument, so nothing has to be edited. The defaults point at
-`C:\ml\shopee-runs\` because that is where they were trained; override them:
+Every script takes a path argument, so nothing has to be edited. `predict.py` also accepts
+`SHOPEE_IMAGE_CKPT` and `SHOPEE_TEXT_CKPT`; explicit arguments still take precedence:
 
 ```bash
 python fusion.py --ckpt /path/to/effb0_224_ep13.pt
@@ -563,11 +583,25 @@ python error_analysis.py --text-ckpt e5_arcface.pt
 
 **Predict on one new item** — both models, at the tuned cut-offs:
 ```bash
-python predict.py --image path/to/photo.jpg --title "BOLDe Super Cook Less Sugar"
+python predict.py --catalogue val --image path/to/photo.jpg --title "BOLDe Super Cook Less Sugar"
 ```
+
+`--catalogue val` reproduces the reported 6,863-listing validation demo. For real catalogue
+search, build an index over all 34,250 listings instead:
+
+```bash
+python predict.py --build-index --catalogue full \
+  --image-ckpt /path/to/effb0_224_ep13.pt --text-ckpt /path/to/e5_arcface.pt
+```
+
+The cache records whether it was built from `val` or `full` and is rebuilt automatically when
+the requested catalogue changes. The jointly tuned 0.50/0.50 cut-offs are kept in both modes;
+the catalogue-scaling experiment above reports the honest held-threshold full-catalogue F1 of
+0.7402 rather than presenting the validation F1 as production performance.
 
 ```
 searching 6863 listings
+  catalogue: val (held-out validation)
   photo : 31cd5982e9189af7ee1b56eb244a3ea3.jpg
   title : BOLDe Super Cook Less Sugar
 ========================================================================
@@ -620,6 +654,8 @@ built it so a stale one is rebuilt rather than silently searched.
 | [`results.json`](results.json) | every measured number, with the command that reproduces it |
 | [`experiments.ipynb`](experiments.ipynb) | the from-scratch runs 1–3, with outputs |
 | [`colab_finetune_text.ipynb`](colab_finetune_text.ipynb) | fine-tuning the title model on a Colab T4 |
+| [`requirements.txt`](requirements.txt) | portable CPU/CUDA/macOS dependencies |
+| [`requirements-directml.txt`](requirements-directml.txt) | optional Windows/AMD DirectML dependency layer |
 | [`LICENSE`](LICENSE) | MIT for the code; the dataset has its own terms |
 
 The dataset and model checkpoints are excluded by [`.gitignore`](.gitignore); checkpoints are

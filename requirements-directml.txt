@@ -1,0 +1,3 @@
+# Windows + AMD GPU only. Installs the portable base first, then DirectML.
+-r requirements.txt
+torch-directml==0.2.4.dev240815
